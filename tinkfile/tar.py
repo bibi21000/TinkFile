@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """ TarFile interface.
 
 """
@@ -8,7 +7,7 @@ __email__ = 'bibi21000@gmail.com'
 import tarfile
 
 from cofferfile import _open_cls
-from . import CHUNK_SIZE, READ, WRITE, APPEND, EXCLUSIVE # noqa F401
+from . import APPEND, CHUNK_SIZE, EXCLUSIVE, READ, WRITE  # noqa F401
 from .zstd import TinkFile as ZstdTinkFile
 
 
@@ -43,7 +42,6 @@ class TarFile(tarfile.TarFile):
                 self.tink_file.close()
 
     def __repr__(self):
-        """ """
         s = repr(self.tink_file)
         return '<TarZstdTink ' + s[1:-1] + ' ' + hex(id(self)) + '>'
 

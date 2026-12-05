@@ -1,4 +1,3 @@
-# -*- encoding: utf-8 -*-
 """ Fast and furious TinkFile interface.
 It uses the multithreaded ZSTD compressor.
 
@@ -8,10 +7,11 @@ __email__ = 'bibi21000@gmail.com'
 
 
 import pyzstd
-from pyzstd import CParameter, DParameter # noqa F401
 
 from cofferfile import _open_cls
 from cofferfile.zstd import clean_level_or_option
+from pyzstd import CParameter, DParameter  # noqa F401
+
 from . import CHUNK_SIZE, READ, WRITE, APPEND, EXCLUSIVE # noqa F401
 from . import TinkFile as _TinkFile
 
