@@ -13,7 +13,7 @@ __all__ = ["TinkCryptor", "TinkFile", "open"]
 
 from cofferfile import EncryptFile, Cryptor, _open_t
 from cofferfile import WRITE_BUFFER_SIZE, CHUNK_SIZE, READ, WRITE, APPEND, EXCLUSIVE # noqa F401
-from cofferfile.decorator import reify
+from cofferfile.decorator import reify_class
 
 class TinkFile(EncryptFile):
     """
@@ -66,19 +66,19 @@ class TinkCryptor(Cryptor):
     From https://github.com/tink-crypto/tink-py/blob/main/examples/cleartext_keyset/cleartext_keyset_cli.py
     """
 
-    @reify
+    @reify_class
     def _imp_tink(cls):
         """Lazy loader for tink"""
         import importlib
         return importlib.import_module('tink')
 
-    @reify
+    @reify_class
     def _imp_tink_secret_key_access(cls):
         """Lazy loader for tink.secret_key_access"""
         import importlib
         return importlib.import_module('tink.secret_key_access')
 
-    @reify
+    @reify_class
     def _imp_tink_aead(cls):
         """Lazy loader for tink.aead"""
         import importlib
@@ -96,10 +96,41 @@ class TinkCryptor(Cryptor):
         self.cipher = keyset_handle.primitive(self._imp_tink_aead.Aead)
 
     @classmethod
-    def derive(self, password, salt=None, key_len=64, N=2 ** 14, r=8, p=1, num_keys=1):
-        """Derive a key from password (experimental)
+    def derive(self, password, salt=None, N=2 ** 14, r=8, p=1, maxmem=0):
+        """Derive a Tink keyset from password (experimental)
+
+        Tink does not use raw keys but keysets : the result is a JSON keyset
+        (str) holding one AES256-GCM key derived with scrypt, usable as
+        tink_key. As for the other cryptors, you must keep the salt : it is
+        not stored in the encrypted file.
+
+        Returns (salt, json_keyset).
         """
-        return salt, None
+        import base64
+        import json
+        if salt is None:
+            salt = self._imp_secrets.token_bytes(16)
+        if isinstance(password, str):
+            password = password.encode()
+        key = self._imp_hashlib.scrypt(password, salt=salt, n=N, r=r, p=p,
+            dklen=32, maxmem=maxmem)
+        # Serialized AesGcmKey protobuf : field 3 (key_value), length 32
+        value = base64.b64encode(b'\x1a\x20' + key).decode()
+        keyset = {
+            "primaryKeyId": 1,
+            "key": [{
+                "keyData": {
+                    "typeUrl": "type.googleapis.com/google.crypto.tink.AesGcmKey",
+                    "value": value,
+                    "keyMaterialType": "SYMMETRIC",
+                },
+                "status": "ENABLED",
+                "keyId": 1,
+                # RAW : no key id prefix in the ciphertext
+                "outputPrefixType": "RAW",
+            }],
+        }
+        return salt, json.dumps(keyset)
 
     def _decrypt(self, chunk):
         return self.cipher.decrypt(chunk, b'envelope_chunk')

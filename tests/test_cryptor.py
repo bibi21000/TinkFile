@@ -39,8 +39,8 @@ def test_cryptor_bad(random_path, random_name):
         )
     cryptor = Cryptor(tink_key=key)
 
-    # ~ with pytest.raises(TypeError):
-    derive = cryptor.derive(None)
+    with pytest.raises(TypeError):
+        derive = cryptor.derive(None)
 
 @pytest.mark.skip(reason="no derive implemented")
 def test_cryptor_derive(random_path, random_name):
