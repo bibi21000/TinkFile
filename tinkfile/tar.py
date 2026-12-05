@@ -7,6 +7,7 @@ __email__ = 'bibi21000@gmail.com'
 import tarfile
 
 from cofferfile import _open_cls
+
 from . import APPEND, CHUNK_SIZE, EXCLUSIVE, READ, WRITE  # noqa F401
 from .zstd import TinkFile as ZstdTinkFile
 
