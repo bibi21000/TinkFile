@@ -22,6 +22,7 @@ from cofferfile import (  # noqa F401
     _open_t,
 )
 from cofferfile.decorator import reify
+from cofferfile.kdf import KdfProfiles
 
 class TinkFile(EncryptFile):
     """
@@ -31,7 +32,7 @@ class TinkFile(EncryptFile):
 
     def __init__(self, filename=None, mode=None, fileobj=None,
             chunk_size=CHUNK_SIZE, write_buffer_size=WRITE_BUFFER_SIZE,
-            tink_key=None,
+            tink_key=None, format_version=None, allow_legacy=True,
         ):
         """Constructor for the TinkFile class.
 
@@ -62,7 +63,8 @@ class TinkFile(EncryptFile):
         """
         super().__init__(filename=filename, mode=mode, fileobj=fileobj,
             chunk_size=chunk_size, write_buffer_size=write_buffer_size,
-            cryptor='tink', tink_key=tink_key)
+            cryptor='tink', tink_key=tink_key,
+            format_version=format_version, allow_legacy=allow_legacy)
 
     def __repr__(self):
         s = repr(self.myfileobj)
@@ -103,25 +105,40 @@ class TinkCryptor(Cryptor):
         )
         self.cipher = keyset_handle.primitive(self._imp_tink_aead.Aead)
 
+    KDF_PROFILES = KdfProfiles({
+        # Frozen profiles: never edit one, add a new one (see docs/UPGRADING.md).
+        # 1: first releases (scrypt, 16 MiB).
+        1: dict(N=2 ** 14, r=8, p=1, key_len=32, salt_len=16),
+        # 2: scrypt with 16 times the memory (256 MiB).
+        2: dict(N=2 ** 18, r=8, p=1, key_len=32, salt_len=16),
+    }, default=2)
+
     @classmethod
-    def derive(self, password, salt=None, N=2 ** 14, r=8, p=1, maxmem=0):
+    def derive(cls, password, salt=None, N=None, r=None, p=None, maxmem=0, *,
+            profile=None):
         """Derive a Tink keyset from password (experimental)
 
         Tink does not use raw keys but keysets : the result is a JSON keyset
         (str) holding one AES256-GCM key derived with scrypt, usable as
-        tink_key. As for the other cryptors, you must keep the salt : it is
-        not stored in the encrypted file.
+        tink_key.
 
-        Returns (salt, json_keyset).
+        The parameters come from the KDF profile (see ``KDF_PROFILES``). The
+        default profile is the strongest one; ``profile=1`` derives again the
+        keyset of the previous releases. Explicit ``N``, ``r`` and ``p``
+        override the profile.
+
+        The profile and the salt are not stored in the encrypted file: keep
+        them with it. Returns ``(salt, json_keyset)``.
         """
         import base64
         import json
+        params = cls.kdf_params(profile, N=N, r=r, p=p)
         if salt is None:
-            salt = self._imp_secrets.token_bytes(16)
+            salt = cls._imp_secrets.token_bytes(params['salt_len'])
         if isinstance(password, str):
             password = password.encode()
-        key = self._imp_hashlib.scrypt(password, salt=salt, n=N, r=r, p=p,
-            dklen=32, maxmem=maxmem)
+        key = cls._scrypt(password, salt, params['key_len'],
+            params['N'], params['r'], params['p'], maxmem)
         # Serialized AesGcmKey protobuf : field 3 (key_value), length 32
         value = base64.b64encode(b'\x1a\x20' + key).decode()
         keyset = {
@@ -148,7 +165,7 @@ class TinkCryptor(Cryptor):
 
 def open(filename, mode="rb", tink_key=None,
          encoding=None, errors=None, newline=None,
-         chunk_size=CHUNK_SIZE):
+         chunk_size=CHUNK_SIZE, format_version=None, allow_legacy=True):
     """Open a Tink file in binary or text mode.
 
     The filename argument can be an actual filename (a str or bytes object), or
@@ -168,8 +185,12 @@ def open(filename, mode="rb", tink_key=None,
 
     Encryption is done by chunks to reduce memory footprint. The default
     chunk_size is 64KB.
+
+    Files are written with the chunk format ``format_version`` (default: the
+    current one). Older files are read unless ``allow_legacy=False``.
     """
     return _open_t(filename, mode=mode,
          encoding=encoding, errors=errors, newline=newline,
          chunk_size=chunk_size,
-         cryptor='tink', tink_key=tink_key)
+         cryptor='tink', tink_key=tink_key,
+         format_version=format_version, allow_legacy=allow_legacy)

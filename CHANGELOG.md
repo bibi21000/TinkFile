@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 - Add support for python 3.13 and 3.14
 
+### Changed
+
+- Use new file format (Can break your old crypted files. Look at UPGRADING.md and test it)
+
 
 ## [0.0.2] - 2025/02/24
 
