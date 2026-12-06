@@ -21,7 +21,7 @@ from cofferfile import (  # noqa F401
     EncryptFile,
     _open_t,
 )
-from cofferfile.decorator import reify_class
+from cofferfile.decorator import reify
 
 class TinkFile(EncryptFile):
     """
@@ -74,19 +74,19 @@ class TinkCryptor(Cryptor):
     From https://github.com/tink-crypto/tink-py/blob/main/examples/cleartext_keyset/cleartext_keyset_cli.py
     """
 
-    @reify_class
+    @reify
     def _imp_tink(cls):
         """Lazy loader for tink"""
         import importlib
         return importlib.import_module('tink')
 
-    @reify_class
+    @reify
     def _imp_tink_secret_key_access(cls):
         """Lazy loader for tink.secret_key_access"""
         import importlib
         return importlib.import_module('tink.secret_key_access')
 
-    @reify_class
+    @reify
     def _imp_tink_aead(cls):
         """Lazy loader for tink.aead"""
         import importlib
