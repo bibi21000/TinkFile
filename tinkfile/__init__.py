@@ -108,9 +108,9 @@ class TinkCryptor(Cryptor):
     KDF_PROFILES = KdfProfiles({
         # Frozen profiles: never edit one, add a new one (see docs/UPGRADING.md).
         # 1: first releases (scrypt, 16 MiB).
-        1: dict(N=2 ** 14, r=8, p=1, key_len=32, salt_len=16),
+        1: {'N': 2 ** 14, 'r': 8, 'p': 1, 'key_len': 32, 'salt_len': 16},
         # 2: scrypt with 16 times the memory (256 MiB).
-        2: dict(N=2 ** 18, r=8, p=1, key_len=32, salt_len=16),
+        2: {'N': 2 ** 18, 'r': 8, 'p': 1, 'key_len': 32, 'salt_len': 16},
     }, default=2)
 
     @classmethod
