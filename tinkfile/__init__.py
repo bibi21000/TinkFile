@@ -174,11 +174,25 @@ class TinkCryptor(Cryptor):
         """A chunk which fails authentication raises ``TinkError``"""
         return (self._imp_tink.TinkError,)
 
+    # Suite 0: the header of the chunk is not authenticated (files written
+    # by the previous releases, still readable).
+    # Suite 1: the header (format version, suite) is associated data.
+    SUITE_VERSION = 1
+    AAD_SUITE = 1
+
     def _decrypt(self, chunk):
         return self.cipher.decrypt(chunk, b'envelope_chunk')
 
     def _encrypt(self, chunk):
         return self.cipher.encrypt(chunk, b'envelope_chunk')
+
+    _decrypt_suite_0 = _decrypt
+
+    def _decrypt_aad(self, chunk, aad):
+        return self.cipher.decrypt(chunk, b'envelope_chunk' + aad)
+
+    def _encrypt_aad(self, chunk, aad):
+        return self.cipher.encrypt(chunk, b'envelope_chunk' + aad)
 
 def open(filename, mode="rb", tink_key=None,
          encoding=None, errors=None, newline=None,

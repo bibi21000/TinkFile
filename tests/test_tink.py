@@ -146,3 +146,32 @@ def test_bad(random_path, random_name):
     with pytest.raises(ValueError):
         with tink_open(dataf, mode='wb', tink_key=None) as ff:
             ff.write(data)
+
+
+def test_header_is_authenticated(random_path, random_name):
+    """Relabelling the chunks as legacy (format 0) fails the authentication
+    instead of silently skipping the checks of the sequence."""
+    import struct
+    import tinkfile
+    import cofferfile
+    from tink import aead, json_proto_keyset_format, new_keyset_handle, secret_key_access
+    aead.register()
+    key = json_proto_keyset_format.serialize(
+        new_keyset_handle(aead.aead_key_templates.AES256_GCM), secret_key_access.TOKEN)
+    dataf = os.path.join(random_path, 'hdr_%s.tink' % random_name)
+    with tinkfile.open(dataf, 'wb', tink_key=key, chunk_size=100) as fh:
+        fh.write(b'a' * 450)
+    with open(dataf, 'rb') as fh:
+        blob = fh.read()
+    pos, out = 0, []
+    while pos < len(blob):
+        head = list(struct.unpack_from('<8I', blob, pos))
+        end = pos + cofferfile.META_SIZE + head[0]
+        head[1] = 0
+        out.append(struct.pack('<8I', *head) + blob[pos + cofferfile.META_SIZE:end])
+        pos = end
+    with open(dataf, 'wb') as fh:
+        fh.write(b''.join(out))
+    with pytest.raises(tinkfile.AuthenticationError):
+        with tinkfile.open(dataf, 'rb', tink_key=key) as fh:
+            fh.read()
