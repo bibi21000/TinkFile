@@ -6,19 +6,19 @@ __email__ = 'bibi21000@gmail.com'
 
 import tarfile
 
-from cofferfile import SAFE_EXTRACTION_FILTER, _open_cls
+from cofferfile import SafeExtractionMixin, _open_cls
 
 from . import APPEND, CHUNK_SIZE, EXCLUSIVE, READ, WRITE  # noqa F401
 from .zstd import TinkFile as ZstdTinkFile
 
 
-class TarFile(tarfile.TarFile):
-    """The container of the store. Based on TarFfile with encryption"""
+class TarFile(SafeExtractionMixin, tarfile.TarFile):
+    """The container of the store. Based on TarFfile with encryption
 
-    # Safe default for extract()/extractall() : no path traversal, no absolute
-    # path, no link outside the destination. Override with filter=... if needed.
-    if SAFE_EXTRACTION_FILTER is not None:
-        extraction_filter = staticmethod(SAFE_EXTRACTION_FILTER)
+    Safe extract()/extractall() (see cofferfile.SafeExtractionMixin) : no path
+    traversal, no absolute path, no link outside the destination. Override
+    with filter=... if needed.
+    """
 
     def __init__(self, name, mode='r', fileobj=None,
             chunk_size=CHUNK_SIZE,
@@ -26,14 +26,19 @@ class TarFile(tarfile.TarFile):
             tink_key=None, **kwargs
         ):
         """Init the TarZstdTinkFile"""
-        chunk_size = kwargs.pop('chunk_size', CHUNK_SIZE)
         kwargs.pop('cryptor', None)
         format_version = kwargs.pop('format_version', None)
         allow_legacy = kwargs.pop('allow_legacy', True)
+        atomic = kwargs.pop('atomic', False)
+        verify_append = kwargs.pop('verify_append', True)
+        permissions = kwargs.pop('permissions', None)
+        nofollow = kwargs.pop('nofollow', False)
         self.tink_file = ZstdTinkFile(name, mode, fileobj=fileobj,
             tink_key=tink_key, level_or_option=level_or_option,
                 zstd_dict=zstd_dict, chunk_size=chunk_size,
-            format_version=format_version, allow_legacy=allow_legacy)
+            format_version=format_version, allow_legacy=allow_legacy,
+            atomic=atomic, verify_append=verify_append,
+            permissions=permissions, nofollow=nofollow)
         try:
             super().__init__(fileobj=self.tink_file, mode=mode.replace('b', ''), **kwargs)
 

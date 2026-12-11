@@ -8,7 +8,7 @@
 __author__ = 'bibi21000 aka Sébastien GALLET'
 __email__ = 'bibi21000@gmail.com'
 
-__all__ = ["TinkCryptor", "TinkFile", "open"]
+__all__ = ["AuthenticationError", "TinkCryptor", "TinkFile", "open"]
 
 from cofferfile import (  # noqa F401
     APPEND,
@@ -17,6 +17,7 @@ from cofferfile import (  # noqa F401
     READ,
     WRITE,
     WRITE_BUFFER_SIZE,
+    AuthenticationError,
     Cryptor,
     EncryptFile,
     _open_t,
@@ -33,6 +34,7 @@ class TinkFile(EncryptFile):
     def __init__(self, filename=None, mode=None, fileobj=None,
             chunk_size=CHUNK_SIZE, write_buffer_size=WRITE_BUFFER_SIZE,
             tink_key=None, format_version=None, allow_legacy=True,
+            atomic=False, verify_append=True, permissions=None, nofollow=False,
         ):
         """Constructor for the TinkFile class.
 
@@ -60,11 +62,22 @@ class TinkFile(EncryptFile):
 
         Encryption is done by chunks to reduce memory footprint. The default
         chunk_size is 64KB.
+
+        ``atomic``, ``verify_append``, ``permissions`` and ``nofollow`` are
+        handled by :class:`cofferfile.EncryptFile` (see its documentation):
+        write to a temporary file renamed on close, check the existing file
+        before appending, mode of the created file, and refusal of symbolic
+        links.
+
+        A chunk which fails authentication (wrong key, modified data) raises
+        :class:`AuthenticationError`, which is also a ``TinkError``.
         """
         super().__init__(filename=filename, mode=mode, fileobj=fileobj,
             chunk_size=chunk_size, write_buffer_size=write_buffer_size,
             cryptor='tink', tink_key=tink_key,
-            format_version=format_version, allow_legacy=allow_legacy)
+            format_version=format_version, allow_legacy=allow_legacy,
+            atomic=atomic, verify_append=verify_append,
+            permissions=permissions, nofollow=nofollow)
 
     def __repr__(self):
         s = repr(self.myfileobj)
@@ -157,6 +170,10 @@ class TinkCryptor(Cryptor):
         }
         return salt, json.dumps(keyset)
 
+    def auth_errors(self):
+        """A chunk which fails authentication raises ``TinkError``"""
+        return (self._imp_tink.TinkError,)
+
     def _decrypt(self, chunk):
         return self.cipher.decrypt(chunk, b'envelope_chunk')
 
@@ -165,7 +182,8 @@ class TinkCryptor(Cryptor):
 
 def open(filename, mode="rb", tink_key=None,
          encoding=None, errors=None, newline=None,
-         chunk_size=CHUNK_SIZE, format_version=None, allow_legacy=True):
+         chunk_size=CHUNK_SIZE, format_version=None, allow_legacy=True,
+         atomic=False, verify_append=True, permissions=None, nofollow=False):
     """Open a Tink file in binary or text mode.
 
     The filename argument can be an actual filename (a str or bytes object), or
@@ -188,9 +206,14 @@ def open(filename, mode="rb", tink_key=None,
 
     Files are written with the chunk format ``format_version`` (default: the
     current one). Older files are read unless ``allow_legacy=False``.
+
+    ``atomic``, ``verify_append``, ``permissions`` and ``nofollow`` are
+    described in :class:`cofferfile.EncryptFile`.
     """
     return _open_t(filename, mode=mode,
          encoding=encoding, errors=errors, newline=newline,
          chunk_size=chunk_size,
          cryptor='tink', tink_key=tink_key,
-         format_version=format_version, allow_legacy=allow_legacy)
+         format_version=format_version, allow_legacy=allow_legacy,
+         atomic=atomic, verify_append=verify_append,
+         permissions=permissions, nofollow=nofollow)
