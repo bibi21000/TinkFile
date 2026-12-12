@@ -95,8 +95,9 @@ public API; KDF boundary probing; full test suite run; `ruff` (clean),
 
 `pip-audit`: **no known vulnerabilities** in `tink` 1.16.1 or `cofferfile`
 1.0.1. `bandit`: clean. `tink-py` (tink-crypto/tink-py) is actively
-maintained; the `tink >= 1.16` floor is now set, as the hand-built keyset
-relies on the JSON keyset format stability.
+maintained; the `tink >= 1.16` floor is now set on Python >= 3.10 (tink
+1.15+ dropped 3.9, which keeps the last compatible 1.14.x), as the
+hand-built keyset relies on the JSON keyset format stability.
 
 ### 6. Test suite
 
@@ -118,7 +119,7 @@ After the remediation pass, the remaining items in priority order:
 1. **F-3** — plan the `allow_legacy=False` default after a rewrite pass
    (engine).
 2. **T-3** — watch the `tink-py` maintenance posture (the `tink >= 1.16`
-   floor is now set).
+   floor is set on Python >= 3.10; 3.9 keeps the last compatible 1.14.x).
 
 ### 8. Report history
 

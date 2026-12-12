@@ -12,7 +12,10 @@ maintainers = [
 ]
 packages = ["tinkfile"]
 dependencies = [
-  "tink>=1.16",
+  # tink 1.15+ dropped Python 3.9 (requires-python >= 3.10): on 3.9, the
+  # last compatible release (1.14.x) is used.
+  "tink>=1.16; python_version >= '3.10'",
+  "tink; python_version < '3.10'",
   "cofferfile",
 ]
 classifiers = [

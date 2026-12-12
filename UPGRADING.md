@@ -27,7 +27,9 @@ Three independent things are versioned:
 * **2026-12 audit** — a non-string `tink_key` now raises a clean `ValueError`
   instead of a raw `AttributeError` (T-1); the single-key/no-rotation and
   heavy-dependency caveats are documented (T-2, T-3, see the README and
-  [SECURITY.md](SECURITY.md)); the dependency is pinned to `tink>=1.16`.
+  [SECURITY.md](SECURITY.md)); the dependency is floored to `tink>=1.16` on
+  Python >= 3.10 (tink 1.15+ dropped 3.9, which keeps the last compatible
+  1.14.x).
 * **2026-12 hardening (implemented)** — `derive()` now validates a
   caller-supplied `salt` (bytes-like, at least `salt_len` = 16 bytes, else
   `ValueError`/`TypeError`; `None` still generates a random salt) and floors
