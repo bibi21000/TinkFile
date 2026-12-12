@@ -12,11 +12,78 @@ Findings of the engine are referenced here by their IDs (`F-n` for report v1.0,
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v2.0** (below, first) | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
-| v1.0 ([archived](#archived-report-v10--2026-12-12-mistral-ai)) | 2026-12-12 | Vibe Code (Mistral AI) | `zai-glm-5-3-flash-vibe-free` |
+| **v3.0** (below, first) | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
+| v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
+| v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
 
 ---
 
+## Report v3.0 — 2026-12-12
+
+| Field | Value |
+|---|---|
+| **Report version** | 3.0 — independent reassessment; prior reports preserved below |
+| **Date** | 2026-12-12 |
+| **Auditor** | OpenAI — ChatGPT |
+| **Agent / model version** | GPT-6 |
+| **Repository** | https://github.com/bibi21000/TinkFile |
+| **Reviewed baseline** | d5ca8e0d9cd1246631274fcd25a9ecd72e8fe36c (main, before this audit's test-only commit) |
+| **Scope** | Public source files, packaging metadata, existing AUDITS.md and boundary/security tests; cross-project engine interactions where applicable |
+| **Method** | Static source review and review of existing audit evidence/tests; no local execution, fuzzing, dependency advisory scan, full clone or release artifact verification in this pass |
+| **Test status** | A new hostile chunk-length boundary test was committed in this audit; execution has not been verified |
+| **Limitations** | Findings attributed to v2.0 are carried forward unless explicitly stated otherwise; this report does not claim to reproduce them |
+
+### 1. Executive summary
+
+This is an independent source-level reassessment, not a claim of completed dynamic penetration testing. No new critical/high issue is asserted from this pass. The most important inherited risks are the Fernet/NaCl legacy downgrade, the AES mutable-key aliasing issue, weak caller-supplied KDF overrides, and the inability of wrappers to configure the unauthenticated chunk-size ceiling. Release parity between GitHub HEAD and published packages remains a release gate requiring a fresh artifact comparison.
+
+### Project-specific review
+
+TinkFile delegates primitives and keyset parsing to Google Tink. The inspected wrapper uses a caller-supplied JSON keyset and sets AAD to a fixed envelope label plus the chunk header for the current suite.
+
+### Findings carried forward
+
+- **v2-T-1 — Info:** AES-GCM uses random 96-bit nonces; follow Tink/NIST per-key invocation limits and rotate keysets before approaching relevant usage bounds.
+- **v2-T-2 — Info:** supplied keyset chooses the primitive and output-prefix mode. The helper derive() creates a particular AES-256-GCM RAW keyset, but callers may supply a different Tink AEAD keyset. Document accepted algorithm policy and test it explicitly.
+- **v2-T-3 — Info:** JSON keysets are cleartext immutable Python strings in memory; use encrypted keysets/KMS or managed key protection in production.
+- **v2-C-1 — Not affected:** Tink authenticates the outer header as associated data in suite v1.
+- **v2-C-2 / v2-C-6 — Low / Medium inherited:** wrapper does not expose unauthenticated chunk-size cap; previous report identified release artifacts not matching repository hardening.
+
+### Additional review notes
+
+- If API promises AES-256-GCM specifically, validate supplied keyset primary key and enabled key types rather than accepting any Tink AEAD primitive. If algorithm agility is intentional, state that caller owns this policy.
+- Tink keysets are secrets. Avoid logging them, embedding them in exception text, or storing cleartext keysets in configuration files; prefer KMS-backed keysets.
+- Fixed AAD domain separation (envelope_chunk) is appropriate for distinguishing this use from other Tink applications. Keep it stable for compatibility and version it deliberately if format changes.
+- Pin a minimum compatible cofferfile dependency and test wrapper against oldest supported Tink version on every supported Python runtime.
+- Add operational guidance for key rotation and usage accounting. Random GCM nonces have a finite per-key collision/invocation budget; safe limit depends on message count and message sizes, not just file count.
+
+### Review scope and confidence
+
+Source-level review of Tink wrapper, package metadata and existing report/test material. Nonce/keyset observations are inherited and were not independently measured in this pass. No runtime tests, fuzzing, dependency scan or PyPI artifact comparison were performed. The new boundary test has been committed but not executed.
+
+### Cross-project hardening priorities
+
+1. Fix and remove strict xfails only after the relevant regression tests pass; never convert a known failure into a passing characterization test without documenting the risk.
+2. Add max_chunk_size to each public wrapper and propagate it consistently through constructors, open(), tar and zstd adapters. Use a conservative reader default for untrusted inputs.
+3. Fix the Fernet/NaCl suite-0 downgrade and add tests proving that legacy ciphertext remains readable while downgraded suite-v1 ciphertext is rejected.
+4. Copy mutable key inputs defensively (AesFile) and validate every key/KDF argument before opening or truncating a destination.
+5. Set tested minimum dependency versions, constrain supported versions, and verify wheel/sdist contents against the exact Git tag before publishing.
+6. Pin CI actions to full commit SHAs, enable automated dependency updates, and ensure release workflows use OIDC and protected environments.
+7. Define a real private vulnerability-reporting channel in SECURITY.md and replace template version claims with the project's actual support policy.
+8. Add CI jobs for boundary tests across supported Python/backend versions, plus periodic fuzzing (Atheris or Hypothesis) for parser, chunk framing and archive extraction.
+
+### New test committed by this audit
+
+tests/test_gpt6_boundaries.py introduces a hostile chunk header whose declared encrypted payload length is one byte above MAX_CHUNK_SIZE, while providing no payload. Expected behaviour: the reader raises ValueError before attempting to buffer the declared payload. This is a deterministic boundary regression test, not a fuzzing campaign. Run the complete project test suite and the new test in CI before relying on it.
+
+### Verification record
+
+- Repository metadata and source files were retrieved from GitHub on 2026-12-12.
+- Existing audit reports and test suites were inspected; earlier findings are cited by their stable IDs.
+- No test command was executed by this agent; no pass/fail count is claimed.
+- No code in the cryptographic implementation was modified; only the new test file and this report were added.
+
+---
 ## Report v2.0 — 2026-12-12
 
 | Field | Value |
