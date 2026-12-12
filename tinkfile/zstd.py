@@ -7,7 +7,7 @@ __email__ = 'bibi21000@gmail.com'
 
 
 import pyzstd
-from cofferfile import _open_cls
+from cofferfile import AbortOnErrorMixin, _open_cls
 from cofferfile.zstd import clean_level_or_option
 from pyzstd import CParameter, DParameter  # noqa F401
 
@@ -15,7 +15,9 @@ from . import APPEND, CHUNK_SIZE, EXCLUSIVE, READ, WRITE  # noqa F401
 from . import TinkFile as _TinkFile
 
 
-class TinkFile(pyzstd.ZstdFile):
+class TinkFile(AbortOnErrorMixin, pyzstd.ZstdFile):
+
+    _encrypted_attr = 'tink_file'
 
     def __init__(self, name, mode='r', fileobj=None,
             chunk_size=CHUNK_SIZE, level_or_option=None, zstd_dict=None,

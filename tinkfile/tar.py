@@ -6,19 +6,21 @@ __email__ = 'bibi21000@gmail.com'
 
 import tarfile
 
-from cofferfile import SafeExtractionMixin, _open_cls
+from cofferfile import AbortOnErrorMixin, SafeExtractionMixin, _open_cls
 
 from . import APPEND, CHUNK_SIZE, EXCLUSIVE, READ, WRITE  # noqa F401
 from .zstd import TinkFile as ZstdTinkFile
 
 
-class TarFile(SafeExtractionMixin, tarfile.TarFile):
+class TarFile(AbortOnErrorMixin, SafeExtractionMixin, tarfile.TarFile):
     """The container of the store. Based on TarFfile with encryption
 
     Safe extract()/extractall() (see cofferfile.SafeExtractionMixin) : no path
     traversal, no absolute path, no link outside the destination. Override
     with filter=... if needed.
     """
+
+    _encrypted_attr = 'tink_file'
 
     def __init__(self, name, mode='r', fileobj=None,
             chunk_size=CHUNK_SIZE,

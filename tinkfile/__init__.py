@@ -128,7 +128,7 @@ class TinkCryptor(Cryptor):
 
     @classmethod
     def derive(cls, password, salt=None, N=None, r=None, p=None, maxmem=0, *,
-            profile=None):
+            profile=None, normalize=None):
         """Derive a Tink keyset from password (experimental)
 
         Tink does not use raw keys but keysets : the result is a JSON keyset
@@ -140,16 +140,18 @@ class TinkCryptor(Cryptor):
         keyset of the previous releases. Explicit ``N``, ``r`` and ``p``
         override the profile.
 
+        An empty password is refused. ``normalize`` (``'NFC'``...) applies a
+        Unicode normalization to a ``str`` password, see ``Cryptor.derive``.
+
         The profile and the salt are not stored in the encrypted file: keep
         them with it. Returns ``(salt, json_keyset)``.
         """
         import base64
         import json
-        params = cls.kdf_params(profile, N=N, r=r, p=p)
+        params = cls.kdf_params(profile, N=N, r=r, p=p, normalize=normalize)
         if salt is None:
             salt = cls._imp_secrets.token_bytes(params['salt_len'])
-        if isinstance(password, str):
-            password = password.encode()
+        password = cls._password_bytes(password, params.get('normalize'))
         key = cls._scrypt(password, salt, params['key_len'],
             params['N'], params['r'], params['p'], maxmem)
         # Serialized AesGcmKey protobuf : field 3 (key_value), length 32
