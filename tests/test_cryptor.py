@@ -24,10 +24,12 @@ def test_cryptor(random_path, random_name):
     cryptor = Cryptor(tink_key=key)
     derive = cryptor.derive('test')
 
-@pytest.mark.skip(reason="no derive implemented")
+@pytest.mark.xdist_group('heavy-kdf')
 def test_cryptor_class(random_path, random_name):
+    """derive is implemented since the KDF profiles: default cost, then the
+    TypeError for a None password."""
     derive = Cryptor.derive('test')
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         derive = Cryptor.derive(None)
 
 def test_cryptor_bad(random_path, random_name):
@@ -42,7 +44,6 @@ def test_cryptor_bad(random_path, random_name):
     with pytest.raises(TypeError):
         derive = cryptor.derive(None)
 
-@pytest.mark.skip(reason="no derive implemented")
 def test_cryptor_derive(random_path, random_name):
     import secrets
     salt, derive1 = Cryptor.derive('test')
