@@ -1,0 +1,98 @@
+# Upgrading TinkFile
+
+TinkFile is part of the [CofferFile](https://github.com/bibi21000/CofferFile)
+family: the chunk format, the cipher-suite versioning and the KDF-profile rules
+are defined and documented in the engine's
+[UPGRADING.md](https://github.com/bibi21000/CofferFile/blob/main/UPGRADING.md).
+This file only lists what is specific to the Tink (AES-256-GCM) wrapper. The
+security audit of 2026-12 lives in [AUDITS.md](AUDITS.md).
+
+Three independent things are versioned:
+
+| what | where stored | written by default | read |
+|------|--------------|--------------------|------|
+| chunk format (integrity of the sequence) | header word 1 of every chunk | `CURRENT_FORMAT_VERSION` (1, set by the engine) | all versions |
+| cipher suite (algorithm, nonce layout, header authentication) | header word 2 of every chunk | `TinkCryptor.SUITE_VERSION` (1) | all versions |
+| key derivation profile | **nowhere** - your application keeps it | strongest profile (2) | all profiles, `derive(profile=n)` |
+
+## What changed in recent releases
+
+* **Suite 1 (header authentication)** — the 32-byte header of every chunk is
+  added to the associated data of AES-GCM (`b"envelope_chunk" + header`): a
+  modified header fails the authentication and raises `AuthenticationError`
+  (which is also a `TinkError`). Files of the previous releases (suite 0) are
+  still readable; rewrite them to get the protection.
+* **KDF** — the default profile is 2 (scrypt N=2^18, 256 MiB); the same
+  password and salt give a different key than with the previous default.
+* **2026-12 audit** — a non-string `tink_key` now raises a clean `ValueError`
+  instead of a raw `AttributeError` (T-1); the single-key/no-rotation and
+  heavy-dependency caveats are documented (T-2, T-3, see the README and
+  [SECURITY.md](SECURITY.md)); the dependency is floored to `tink>=1.16` on
+  Python >= 3.10 (tink 1.15+ dropped 3.9, which keeps the last compatible
+  1.14.x).
+* **2026-12 hardening (implemented)** — `derive()` now validates a
+  caller-supplied `salt` (bytes-like, at least `salt_len` = 16 bytes, else
+  `ValueError`/`TypeError`; `None` still generates a random salt) and floors
+  the scrypt cost overrides (`N >= 2**10`, `r >= 8`, `p >= 1`, else
+  `ValueError`). Keys derived without overrides, or with a >= 16-byte salt
+  and profile-level costs, are unchanged; the frozen profiles are untouched.
+
+## Keys derived from a password
+
+The salt and the profile are not stored in the encrypted file: keep them with
+your data. Explicit `N`, `r` and `p` override the profile and are floored
+(`N >= 2**10`, `r >= 8`, `p >= 1`); a caller-supplied salt must be at least
+16 bytes (`salt_len`). `derive()` returns a JSON keyset (str) usable as
+`tink_key`.
+
+The derived keyset holds a single, fixed AES256-GCM key: rotating such a key
+means deriving a new keyset and re-encrypting the file. For multi-key keysets
+and rotation, manage the keyset with Tink's own tooling and pass it as
+`tink_key` (see the README).
+
+| profile | parameters | notes |
+|---------|-----------|-------|
+| 1 | scrypt N=2^14 | the first releases |
+| 2 | scrypt N=2^18 (256 MiB) | **current default** |
+
+```python
+# Opening old data: pass the profile explicitly with the old salt
+salt = load_salt_from_somewhere()
+_, keyset = tinkfile.TinkCryptor.derive(password, salt, profile=1)
+
+# Migrating: derive a new keyset with a new salt, rewrite the file, and
+# store the profile with the salt.
+salt, new_keyset = tinkfile.TinkCryptor.derive(password)
+save(salt=salt, profile=tinkfile.TinkCryptor.KDF_PROFILES.default)
+```
+
+## Legacy files and strict mode
+
+Read the full recipes (finding the old files with
+`cofferfile.read_format_info`, streaming rewrite, deployment order) in the
+engine's [UPGRADING.md](https://github.com/bibi21000/CofferFile/blob/main/UPGRADING.md).
+In short: `info.has_legacy` tells you a file must be rewritten; once every
+file is rewritten, refuse the legacy format with
+`tinkfile.open(path, "rb", tink_key=keyset, allow_legacy=False)`.
+
+The engine-level hardening is implemented (files default to mode 0600,
+`derive()` validates its salts and floors the scrypt costs) and applies to
+this wrapper too. Still planned: `allow_legacy=False` becoming the default
+for reads — see the *Planned hardening* section of the engine's
+[UPGRADING.md](https://github.com/bibi21000/CofferFile/blob/main/UPGRADING.md).
+
+## For maintainers
+
+* **Add a KDF profile**: append a frozen-literal entry to
+  `TinkCryptor.KDF_PROFILES` and make it the `default`; never edit an existing
+  profile. Compute the known-answer keysets with the new profile and add them
+  to `tests/test_kdf.py`, then add a row to the table above.
+* **Change the cipher**: move the current `_decrypt` logic to
+  `_decrypt_suite_1`, implement the new `_encrypt` / `_decrypt` and bump
+  `SUITE_VERSION`. Tink's AEAD binds the header through its associated data
+  (`AAD_SUITE = 1`), so a suite change keeps no per-chunk size overhead.
+* **Key format**: a `tink_key` is a JSON keyset (str); it is parsed in
+  `TinkCryptor.__init__` — before any file is opened — and a non-str key is
+  refused with `ValueError`. The hand-built keyset of `derive()` relies on the
+  JSON keyset format stability, which is why the dependency is pinned to
+  `tink>=1.16`.

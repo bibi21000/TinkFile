@@ -111,6 +111,10 @@ class TinkCryptor(Cryptor):
         super().__init__(**kwargs)
         if tink_key is None:
             raise ValueError(f"Invalid tink_key: {tink_key!r}")
+        # Fail now, not at the first chunk : the file is already open (and
+        # truncated in write mode) by then. The key itself is never echoed.
+        if not isinstance(tink_key, str) or tink_key is None:
+            raise ValueError(f"Invalid tink_key: expected a JSON keyset (str), not {type(tink_key).__name__}")
         self._imp_tink_aead.register()
         self.tink_key = tink_key
         keyset_handle = self._imp_tink.json_proto_keyset_format.parse(
@@ -142,6 +146,11 @@ class TinkCryptor(Cryptor):
 
         An empty password is refused. ``normalize`` (``'NFC'``...) applies a
         Unicode normalization to a ``str`` password, see ``Cryptor.derive``.
+        A caller-supplied ``salt`` must be bytes-like and at least
+        ``salt_len`` bytes long (an empty or too-short salt would silently
+        weaken the derivation); ``None`` generates ``salt_len`` random bytes.
+        Explicit ``N`` (>= 2**10), ``r`` (>= 8) and ``p`` (>= 1) cost
+        overrides are floored.
 
         The profile and the salt are not stored in the encrypted file: keep
         them with it. Returns ``(salt, json_keyset)``.
@@ -149,8 +158,8 @@ class TinkCryptor(Cryptor):
         import base64
         import json
         params = cls.kdf_params(profile, N=N, r=r, p=p, normalize=normalize)
-        if salt is None:
-            salt = cls._imp_secrets.token_bytes(params['salt_len'])
+        cls._check_scrypt_costs(params['N'], params['r'], params['p'])
+        salt = cls._derive_salt(salt, params)
         password = cls._password_bytes(password, params.get('normalize'))
         key = cls._scrypt(password, salt, params['key_len'],
             params['N'], params['r'], params['p'], maxmem)
