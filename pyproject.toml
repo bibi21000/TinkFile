@@ -12,7 +12,7 @@ maintainers = [
 ]
 packages = ["tinkfile"]
 dependencies = [
-  "tink",
+  "tink>=1.16",
   "cofferfile",
 ]
 classifiers = [

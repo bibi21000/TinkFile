@@ -28,12 +28,20 @@ Three independent things are versioned:
   instead of a raw `AttributeError` (T-1); the single-key/no-rotation and
   heavy-dependency caveats are documented (T-2, T-3, see the README and
   [SECURITY.md](SECURITY.md)); the dependency is pinned to `tink>=1.16`.
+* **2026-12 hardening (implemented)** — `derive()` now validates a
+  caller-supplied `salt` (bytes-like, at least `salt_len` = 16 bytes, else
+  `ValueError`/`TypeError`; `None` still generates a random salt) and floors
+  the scrypt cost overrides (`N >= 2**10`, `r >= 8`, `p >= 1`, else
+  `ValueError`). Keys derived without overrides, or with a >= 16-byte salt
+  and profile-level costs, are unchanged; the frozen profiles are untouched.
 
 ## Keys derived from a password
 
 The salt and the profile are not stored in the encrypted file: keep them with
-your data. Explicit `N`, `r` and `p` override the profile. `derive()` returns
-a JSON keyset (str) usable as `tink_key`.
+your data. Explicit `N`, `r` and `p` override the profile and are floored
+(`N >= 2**10`, `r >= 8`, `p >= 1`); a caller-supplied salt must be at least
+16 bytes (`salt_len`). `derive()` returns a JSON keyset (str) usable as
+`tink_key`.
 
 The derived keyset holds a single, fixed AES256-GCM key: rotating such a key
 means deriving a new keyset and re-encrypting the file. For multi-key keysets
@@ -65,10 +73,11 @@ In short: `info.has_legacy` tells you a file must be rewritten; once every
 file is rewritten, refuse the legacy format with
 `tinkfile.open(path, "rb", tink_key=keyset, allow_legacy=False)`.
 
-The hardening planned at the engine level (files defaulting to mode 0600,
-`allow_legacy=False` becoming the default, `derive()` validating its inputs)
-applies to this wrapper too: see the *Planned hardening* section of the
-engine's [UPGRADING.md](https://github.com/bibi21000/CofferFile/blob/main/UPGRADING.md).
+The engine-level hardening is implemented (files default to mode 0600,
+`derive()` validates its salts and floors the scrypt costs) and applies to
+this wrapper too. Still planned: `allow_legacy=False` becoming the default
+for reads — see the *Planned hardening* section of the engine's
+[UPGRADING.md](https://github.com/bibi21000/CofferFile/blob/main/UPGRADING.md).
 
 ## For maintainers
 

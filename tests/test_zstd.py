@@ -135,7 +135,7 @@ def test_bad(random_path, random_name, mocker):
         with TinkFile(dataf, mode='zzz', tink_key=key) as ff:
             ff.write(data)
 
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ValueError):
         with TinkFile(None, mode='wb', tink_key=key) as ff:
             ff.write(data)
 

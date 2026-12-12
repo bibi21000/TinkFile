@@ -32,10 +32,10 @@ def test_none_key_is_refused():
         TinkCryptor()
 
 
-def test_non_string_key_characterization():
-    """A non-str key escapes as a raw AttributeError from the JSON parsing
-    instead of a ValueError: harmless but not the clearest error."""
-    with pytest.raises(AttributeError):
+def test_non_string_key_is_refused():
+    """Audit finding T-1, fixed: a non-str key raises a clean ValueError
+    instead of a raw AttributeError from the JSON parsing."""
+    with pytest.raises(ValueError, match="tink_key"):
         TinkCryptor(tink_key=12345)
 
 
@@ -118,11 +118,25 @@ def test_derive_rejects_an_empty_password():
         TinkCryptor.derive("", salt=b"0" * 16, **FAST)
 
 
-def test_derive_accepts_any_caller_salt_length_characterization():
-    """Audit finding F-1: a caller-provided salt is used as-is, even empty,
-    although the library never generates less than salt_len (16) bytes."""
-    empty = TinkCryptor.derive("pw", salt=b"", **FAST)
-    tiny = TinkCryptor.derive("pw", salt=b"x", **FAST)
-    assert empty[0] == b""
-    assert tiny[0] == b"x"
-    assert empty[1] != tiny[1]
+def test_derive_refuses_short_caller_salts():
+    """Audit finding F-1, fixed: a caller-supplied salt must be bytes-like
+    and at least salt_len (16) bytes long."""
+    with pytest.raises(ValueError, match="salt must be at least 16 bytes, not 0"):
+        TinkCryptor.derive("pw", salt=b"", **FAST)
+    with pytest.raises(ValueError, match="salt must be at least 16 bytes, not 1"):
+        TinkCryptor.derive("pw", salt=b"x", **FAST)
+    with pytest.raises(TypeError, match="salt must be bytes, not str"):
+        TinkCryptor.derive("pw", salt="0" * 16, **FAST)
+    derived = TinkCryptor.derive("pw", salt=b"0" * 16, **FAST)
+    assert derived[0] == b"0" * 16
+
+
+def test_derive_floors_weak_scrypt_cost_overrides():
+    """Audit finding F-2, fixed: explicit scrypt cost overrides are floored
+    (N >= 2**10, r >= 8, p >= 1) instead of silently deriving a weak key."""
+    with pytest.raises(ValueError, match="Invalid scrypt cost: N=512"):
+        TinkCryptor.derive("pw", salt=b"0" * 16, N=512)
+    with pytest.raises(ValueError, match="Invalid scrypt cost: r=4"):
+        TinkCryptor.derive("pw", salt=b"0" * 16, N=2 ** 10, r=4)
+    with pytest.raises(ValueError, match="Invalid scrypt cost: p=0"):
+        TinkCryptor.derive("pw", salt=b"0" * 16, N=2 ** 10, p=0)
