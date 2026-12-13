@@ -14,6 +14,7 @@ from cofferfile import (  # noqa F401
     APPEND,
     CHUNK_SIZE,
     EXCLUSIVE,
+    MAX_CHUNK_SIZE,
     READ,
     WRITE,
     WRITE_BUFFER_SIZE,
@@ -35,6 +36,7 @@ class TinkFile(EncryptFile):
             chunk_size=CHUNK_SIZE, write_buffer_size=WRITE_BUFFER_SIZE,
             tink_key=None, format_version=None, allow_legacy=True,
             atomic=False, verify_append=True, permissions=None, nofollow=False,
+            max_chunk_size=MAX_CHUNK_SIZE,
         ):
         """Constructor for the TinkFile class.
 
@@ -69,6 +71,12 @@ class TinkFile(EncryptFile):
         before appending, mode of the created file, and refusal of symbolic
         links.
 
+        ``max_chunk_size`` (reading) is the biggest encrypted chunk accepted, 64 MiB by
+        default. A reader allocates a chunk *before* it can authenticate it: lower it
+        (for example ``max_chunk_size=1024 * 1024``) when you open files you do not
+        trust and know the ``chunk_size`` they were written with. A file written with a
+        bigger ``chunk_size`` is then refused.
+
         A chunk which fails authentication (wrong key, modified data) raises
         :class:`AuthenticationError`, which is also a ``TinkError``.
         """
@@ -77,7 +85,8 @@ class TinkFile(EncryptFile):
             cryptor='tink', tink_key=tink_key,
             format_version=format_version, allow_legacy=allow_legacy,
             atomic=atomic, verify_append=verify_append,
-            permissions=permissions, nofollow=nofollow)
+            permissions=permissions, nofollow=nofollow,
+            max_chunk_size=max_chunk_size)
 
     def __repr__(self):
         s = repr(self.myfileobj)
@@ -123,7 +132,7 @@ class TinkCryptor(Cryptor):
         self.cipher = keyset_handle.primitive(self._imp_tink_aead.Aead)
 
     KDF_PROFILES = KdfProfiles({
-        # Frozen profiles: never edit one, add a new one (see docs/UPGRADING.md).
+        # Frozen profiles: never edit one, add a new one (see UPGRADING.md).
         # 1: first releases (scrypt, 16 MiB).
         1: {'N': 2 ** 14, 'r': 8, 'p': 1, 'key_len': 32, 'salt_len': 16},
         # 2: scrypt with 16 times the memory (256 MiB).
@@ -132,7 +141,7 @@ class TinkCryptor(Cryptor):
 
     @classmethod
     def derive(cls, password, salt=None, N=None, r=None, p=None, maxmem=0, *,
-            profile=None, normalize=None):
+            profile=None, normalize=None, allow_weak=False):
         """Derive a Tink keyset from password (experimental)
 
         Tink does not use raw keys but keysets : the result is a JSON keyset
@@ -149,16 +158,17 @@ class TinkCryptor(Cryptor):
         A caller-supplied ``salt`` must be bytes-like and at least
         ``salt_len`` bytes long (an empty or too-short salt would silently
         weaken the derivation); ``None`` generates ``salt_len`` random bytes.
-        Explicit ``N`` (>= 2**10), ``r`` (>= 8) and ``p`` (>= 1) cost
-        overrides are floored.
+        Explicit ``N``, ``r`` and ``p`` cost overrides are refused below the
+        weakest frozen profile (``N >= 2**14``, ``r >= 8``, ``p >= 1``, see
+        ``kdf_floors()``) unless ``allow_weak=True``.
 
         The profile and the salt are not stored in the encrypted file: keep
         them with it. Returns ``(salt, json_keyset)``.
         """
         import base64
         import json
+        cls._check_kdf_floors(allow_weak, N=N, r=r, p=p)
         params = cls.kdf_params(profile, N=N, r=r, p=p, normalize=normalize)
-        cls._check_scrypt_costs(params['N'], params['r'], params['p'])
         salt = cls._derive_salt(salt, params)
         password = cls._password_bytes(password, params.get('normalize'))
         key = cls._scrypt(password, salt, params['key_len'],
@@ -208,7 +218,8 @@ class TinkCryptor(Cryptor):
 def open(filename, mode="rb", tink_key=None,
          encoding=None, errors=None, newline=None,
          chunk_size=CHUNK_SIZE, format_version=None, allow_legacy=True,
-         atomic=False, verify_append=True, permissions=None, nofollow=False):
+         atomic=False, verify_append=True, permissions=None, nofollow=False,
+         max_chunk_size=MAX_CHUNK_SIZE):
     """Open a Tink file in binary or text mode.
 
     The filename argument can be an actual filename (a str or bytes object), or
@@ -234,6 +245,10 @@ def open(filename, mode="rb", tink_key=None,
 
     ``atomic``, ``verify_append``, ``permissions`` and ``nofollow`` are
     described in :class:`cofferfile.EncryptFile`.
+
+    ``max_chunk_size`` is the biggest encrypted chunk a reader accepts (default 64 MiB,
+    see :class:`cofferfile.Cryptor`): lower it to bound the memory used before a
+    chunk is authenticated.
     """
     return _open_t(filename, mode=mode,
          encoding=encoding, errors=errors, newline=newline,
@@ -241,4 +256,5 @@ def open(filename, mode="rb", tink_key=None,
          cryptor='tink', tink_key=tink_key,
          format_version=format_version, allow_legacy=allow_legacy,
          atomic=atomic, verify_append=verify_append,
-         permissions=permissions, nofollow=nofollow)
+         permissions=permissions, nofollow=nofollow,
+         max_chunk_size=max_chunk_size)

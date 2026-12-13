@@ -1,6 +1,6 @@
 [project]
 name = "tinkfile"
-version = "1.0.1"
+version = "2.0.0"
 requires-python = ">= 3.9"
 readme = "README.md"
 description = "A python xxxFile like ( ie GzipFile, BZ2File, ...) for manipulating Tink encrypted files."
@@ -16,7 +16,7 @@ dependencies = [
   # last compatible release (1.14.x) is used.
   "tink>=1.16; python_version >= '3.10'",
   "tink; python_version < '3.10'",
-  "cofferfile",
+  "cofferfile>=2.0.0,<3",
 ]
 classifiers = [
   # How mature is this project? Common values are
@@ -58,7 +58,7 @@ doc = ["pdoc"]
 [project.urls]
 HomePage = "https://github.com/bibi21000/TinkFile"
 Issues = "https://github.com/bibi21000/TinkFile/issues"
-Changelog = "https://github.com/bibi21000/TinkFile/blob/master/CHANGELOG.md"
+Changelog = "https://github.com/bibi21000/TinkFile/blob/main/CHANGELOG.md"
 Documentation = "https://bibi21000.github.io/TinkFile/"
 
 [build-system]

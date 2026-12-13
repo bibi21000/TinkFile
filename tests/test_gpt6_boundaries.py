@@ -4,7 +4,7 @@ import pytest
 from cofferfile import MAX_CHUNK_SIZE
 from tinkfile import TinkFile, TinkCryptor
 
-KEY = TinkCryptor.derive("GPT-6 boundary-test key", N=2**10)[1]
+KEY = TinkCryptor.derive("GPT-6 boundary-test key", N=2**10, allow_weak=True)[1]
 class Keep(io.BytesIO):
     def close(self): pass
 

@@ -10,7 +10,7 @@ from cofferfile import AuthenticationError, UnsupportedVersionError
 from tinkfile import TinkCryptor, TinkFile
 
 tink.aead.register()
-FAST = {"N": 2 ** 10}
+FAST = {"N": 2 ** 10, "allow_weak": True}
 KEY = TinkCryptor.derive("test-password", **FAST)[1]
 
 
@@ -132,11 +132,18 @@ def test_derive_refuses_short_caller_salts():
 
 
 def test_derive_floors_weak_scrypt_cost_overrides():
-    """Audit finding F-2, fixed: explicit scrypt cost overrides are floored
-    (N >= 2**10, r >= 8, p >= 1) instead of silently deriving a weak key."""
-    with pytest.raises(ValueError, match="Invalid scrypt cost: N=512"):
-        TinkCryptor.derive("pw", salt=b"0" * 16, N=512)
-    with pytest.raises(ValueError, match="Invalid scrypt cost: r=4"):
-        TinkCryptor.derive("pw", salt=b"0" * 16, N=2 ** 10, r=4)
-    with pytest.raises(ValueError, match="Invalid scrypt cost: p=0"):
-        TinkCryptor.derive("pw", salt=b"0" * 16, N=2 ** 10, p=0)
+    """Audit findings F-2 and v2-C-3, fixed: an explicit scrypt cost override is
+    refused below the weakest frozen profile (N >= 2**14, r >= 8, p >= 1) instead of
+    silently deriving a weak key; ``allow_weak=True`` accepts it on purpose."""
+    salt = b"0" * 16
+    for kw, match in (
+        (dict(N=512), "N=512"),
+        (dict(N=2 ** 10), "N=1024"),          # the former floor was too low
+        (dict(N=2 ** 14, r=4), "r=4"),
+        (dict(N=2 ** 14, p=0), "p=0"),
+    ):
+        with pytest.raises(ValueError, match=f"Invalid KDF cost: {match}"):
+            TinkCryptor.derive("pw", salt=salt, **kw)
+    assert TinkCryptor.derive("pw", salt=salt, N=2 ** 14)[1]            # at the floor
+    assert TinkCryptor.kdf_floors() == {"N": 2 ** 14, "r": 8, "p": 1}
+    assert TinkCryptor.derive("pw", salt=salt, N=2 ** 10, allow_weak=True)[1]

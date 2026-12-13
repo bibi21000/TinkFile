@@ -15,15 +15,21 @@ Three independent things are versioned:
 | cipher suite (algorithm, nonce layout, header authentication) | header word 2 of every chunk | `TinkCryptor.SUITE_VERSION` (1) | all versions |
 | key derivation profile | **nowhere** - your application keeps it | strongest profile (2) | all profiles, `derive(profile=n)` |
 
-## What changed in recent releases
+## What changed
+
+### In 2.0 (coming from 1.0.x)
+
+2.0 is a major release: the files it writes use cipher suite 1 and **can not be
+read by 1.0.x** (`UnsupportedVersionError`), while 2.0 reads every file written
+by 1.0.x. Keys derived from a password are unchanged (same default profile, same
+frozen profiles). Upgrade the programs which read the files first, together with
+`cofferfile` (this package requires `cofferfile>=2.0.0,<3`).
 
 * **Suite 1 (header authentication)** — the 32-byte header of every chunk is
   added to the associated data of AES-GCM (`b"envelope_chunk" + header`): a
   modified header fails the authentication and raises `AuthenticationError`
-  (which is also a `TinkError`). Files of the previous releases (suite 0) are
+  (which is also a `TinkError`). Files written by 1.0.x (suite 0) are
   still readable; rewrite them to get the protection.
-* **KDF** — the default profile is 2 (scrypt N=2^18, 256 MiB); the same
-  password and salt give a different key than with the previous default.
 * **2026-12 audit** — a non-string `tink_key` now raises a clean `ValueError`
   instead of a raw `AttributeError` (T-1); the single-key/no-rotation and
   heavy-dependency caveats are documented (T-2, T-3, see the README and
@@ -32,16 +38,25 @@ Three independent things are versioned:
   1.14.x).
 * **2026-12 hardening (implemented)** — `derive()` now validates a
   caller-supplied `salt` (bytes-like, at least `salt_len` = 16 bytes, else
-  `ValueError`/`TypeError`; `None` still generates a random salt) and floors
-  the scrypt cost overrides (`N >= 2**10`, `r >= 8`, `p >= 1`, else
-  `ValueError`). Keys derived without overrides, or with a >= 16-byte salt
+  `ValueError`/`TypeError`; `None` still generates a random salt) and
+  refuses scrypt cost overrides below the weakest frozen profile (`N >= 2**14`, `r >= 8`,
+  `p >= 1`, else `ValueError`; `allow_weak=True` accepts a weaker cost on purpose, and gives the same key). Keys derived without overrides, or with a >= 16-byte salt
   and profile-level costs, are unchanged; the frozen profiles are untouched.
+* **`max_chunk_size`** (finding v2-C-2) — new option of `open()`, of the class and of the `zstd` and
+  `tar` layers: the biggest encrypted chunk a reader accepts (default 64 MiB). Lower it for files you do
+  not trust. The `atomic=True` temporary name (v2-C-5), the entry point check (F-13) and the
+  `UnpatchedTarfileWarning` (v2-C-12) come from the engine: see its UPGRADING.md and [SECURITY.md](SECURITY.md).
+
+### In 1.0 (coming from an older release)
+
+* **KDF** — since 1.0, the default profile is 2 (scrypt N=2^18, 256 MiB); the same
+  password and salt give a different key than with the previous default.
 
 ## Keys derived from a password
 
 The salt and the profile are not stored in the encrypted file: keep them with
 your data. Explicit `N`, `r` and `p` override the profile and are floored
-(`N >= 2**10`, `r >= 8`, `p >= 1`); a caller-supplied salt must be at least
+(`N >= 2**14`, `r >= 8`, `p >= 1`, unless `allow_weak=True`); a caller-supplied salt must be at least
 16 bytes (`salt_len`). `derive()` returns a JSON keyset (str) usable as
 `tink_key`.
 
@@ -71,14 +86,16 @@ save(salt=salt, profile=tinkfile.TinkCryptor.KDF_PROFILES.default)
 Read the full recipes (finding the old files with
 `cofferfile.read_format_info`, streaming rewrite, deployment order) in the
 engine's [UPGRADING.md](https://github.com/bibi21000/CofferFile/blob/main/UPGRADING.md).
-In short: `info.has_legacy` tells you a file must be rewritten; once every
+In short: a file must be rewritten when `info.has_legacy` is true (format 0
+chunks) or `0 in info.suite_versions` (written by 1.0.x: its headers are not
+authenticated; `info.is_current` only looks at the chunk format). Once every
 file is rewritten, refuse the legacy format with
 `tinkfile.open(path, "rb", tink_key=keyset, allow_legacy=False)`.
 
 The engine-level hardening is implemented (files default to mode 0600,
-`derive()` validates its salts and floors the scrypt costs) and applies to
+`derive()` validates its salts and floors the KDF costs) and applies to
 this wrapper too. Still planned: `allow_legacy=False` becoming the default
-for reads — see the *Planned hardening* section of the engine's
+for reads — see the *Hardening from the security audits* section of the engine's
 [UPGRADING.md](https://github.com/bibi21000/CofferFile/blob/main/UPGRADING.md).
 
 ## For maintainers

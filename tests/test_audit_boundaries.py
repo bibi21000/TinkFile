@@ -35,8 +35,8 @@ from tinkfile import TinkFile, TinkCryptor
 
 CS = 64
 PAYLOAD = bytes(range(200))
-FAST = {"N": 2 ** 10}   # cheapest accepted KDF cost: the production profiles are slow by design
-KEY = TinkCryptor.derive("pw", N=2 ** 10)[1]
+FAST = {"N": 2 ** 10, "allow_weak": True}   # cheapest accepted KDF cost: the production profiles are slow by design
+KEY = TinkCryptor.derive("pw", N=2 ** 10, allow_weak=True)[1]
 
 
 class Keep(io.BytesIO):
@@ -194,7 +194,7 @@ def test_missing_key_is_refused():
 
 def test_wrong_key_is_an_authentication_error():
     with pytest.raises(AuthenticationError):
-        dec(enc(), key=TinkCryptor.derive("other", N=2 ** 10)[1])
+        dec(enc(), key=TinkCryptor.derive("other", N=2 ** 10, allow_weak=True)[1])
 
 
 def test_key_material_is_not_in_repr_or_errors():
@@ -324,8 +324,7 @@ def test_tar_extraction_refuses_path_traversal(tmp_path):
 
 # --------------------------------------------- reachability of the DoS cap
 
-def test_max_chunk_size_must_be_reachable_from_the_public_class(request):
-    request.applymarker(pytest.mark.xfail(strict=True, reason="v2-C-2: not exposed", raises=TypeError))
+def test_max_chunk_size_must_be_reachable_from_the_public_class():
     with TinkFile(fileobj=Keep(enc()), mode="rb", tink_key=KEY, max_chunk_size=1024) as f:
         assert f.read() == PAYLOAD
 
@@ -367,8 +366,8 @@ def test_any_tink_aead_keyset_is_accepted_characterization():
 
 
 def test_derive_cost_floor_is_weak_characterization():
-    """v2-C-3 (engine, Low): N=2**10 (1 MiB of RAM) is accepted by the scrypt floor."""
-    assert TinkCryptor.derive("pw", N=2 ** 10)[0]
+    """v2-C-3 (engine, Low): N=2**10, allow_weak=True (1 MiB of RAM) is accepted by the scrypt floor."""
+    assert TinkCryptor.derive("pw", N=2 ** 10, allow_weak=True)[0]
     with pytest.raises(ValueError):
         TinkCryptor.derive("pw", N=2 ** 9)
 
