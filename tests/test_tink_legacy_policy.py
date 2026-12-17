@@ -11,13 +11,18 @@ import pytest
 from cofferfile import LegacyFormatError
 from tinkfile import TinkCryptor, TinkFile
 
+class KeepOpenBytesIO(io.BytesIO):
+    def close(self):
+        pass
+
+
 KEY = TinkCryptor.derive(
     "legacy-policy-test-key", N=2**10, allow_weak=True
 )[1]
 
 
 def _encrypted(data, format_version):
-    stream = io.BytesIO()
+    stream = KeepOpenBytesIO()
     with TinkFile(
         fileobj=stream,
         mode="wb",
