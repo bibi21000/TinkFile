@@ -12,9 +12,145 @@ Findings of the engine are referenced here by their IDs (`F-n` for report v1.0,
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v3.0** (below, first) | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
+| **v4.0** (below, first) | 2026-12-17 | OpenAI | GPT-6 (ChatGPT) |
+| v3.0 | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
 | v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
+
+---
+
+## Report v4.0 — 2026-12-17
+
+| Field | Value |
+|---|---|
+| **Report version** | 4.0 — independent security and robustness reassessment |
+| **Date** | 2026-12-17 |
+| **Auditor** | OpenAI — ChatGPT |
+| **Agent / model version** | GPT-6 |
+| **Repository** | https://github.com/bibi21000/TinkFile |
+| **Reviewed baseline** | `2fb7309dd475ed2da2d1d55c0ed4f17f32c796eb` (`main`, 2026-12-17) |
+| **Audit branch** | `audit/tinkfile-security-robustness-2026-12-17` |
+| **Scope** | TinkFile wrapper, Tink cryptor integration, KDF profiles, tar/zstd adapters, packaging, security policy, CI workflows, existing audit history and boundary tests |
+| **Method** | Source-level review of the GitHub tree and selected source/test/workflow files; protocol and compatibility analysis; comparison with the latest CofferFile engine audit (v4.0, 2026-12-15) |
+| **Runtime verification** | Not performed in this environment. No claim is made that pytest, fuzzing, CodeQL, pip-audit, or release-artifact comparison ran successfully. |
+| **New tests** | Added `tests/test_tink_legacy_policy.py` (4 parameterized cases covering legacy chunks at both stream boundaries and strict-mode rejection); execution remains pending. |
+| **Previous reports** | v3.0 (GPT-6), v2.0 (Claude Sonnet 5.5), v1.0 (Vibe Code) — retained below without edits |
+
+### 1. Executive summary
+
+**Verdict: no TinkFile-specific critical or high vulnerability was established by this source-only review. One medium-severity inherited format-compatibility risk remains directly relevant to TinkFile; additional low and informational risks concern pre-authentication memory use, the shared engine's atomic-write implementation, KDF compatibility profiles, and keyset handling.**
+
+TinkFile delegates the AEAD primitive and keyset parsing to Google Tink. The current wrapper sets `SUITE_VERSION = 1` and `AAD_SUITE = 1`; its AEAD path authenticates the chunk header as associated data using the fixed domain-separation label `envelope_chunk`. This is a sound design choice: a modified suite-1 header is not silently accepted as a valid chunk.
+
+The wrapper also exposes the engine's `max_chunk_size`, `allow_legacy`, `atomic`, `verify_append`, `permissions`, and `nofollow` options through the direct, zstd, and tar APIs. The earlier wrapper-level finding that the reader cap was unreachable is therefore no longer applicable to the inspected HEAD.
+
+The principal remaining concern is the compatibility default `allow_legacy=True`. The shared engine's latest audit (CofferFile v4.0, 2026-12-15) identifies acceptance of legacy-format chunks at stream boundaries after a v1 stream has been finalized. This applies to TinkFile: the wrapper retains a suite-0 decryptor for old ciphertext and uses the shared `LegacyChunkFormat`. A party able to supply a valid legacy ciphertext chunk produced with the same key can replay or splice that plaintext before or after a v1 stream. This is not equivalent to forging arbitrary AEAD ciphertext; it is a compatibility/replay risk that strict mode avoids.
+
+### 2. Severity summary
+
+| Severity | Count | Summary |
+|---|---:|---|
+| Critical | 0 | None established in this review |
+| High | 0 | None established in this review |
+| Medium | 1 | T-4 — legacy-format replay/splicing at stream boundaries when compatibility mode is enabled |
+| Low | 2 | T-5 — pre-authentication memory exposure; T-6 — inherited atomic-write race reported by the shared-engine audit |
+| Informational | 3 | T-7 — weaker frozen KDF profile; T-8 — caller-selected AEAD keyset policy; T-9 — cleartext keyset lifetime in Python memory |
+
+Severity is based on the stated threat model and the available source evidence. Findings T-5 and T-6 are inherited from the shared engine and are not newly discovered defects in TinkFile's own cryptographic implementation.
+
+### 3. Verified design strengths and remediations
+
+1. **AEAD header binding.** TinkFile's suite-1 methods call Tink's `encrypt`/`decrypt` with `b'envelope_chunk' + aad`. The engine constructs header AAD from the format and suite fields. Header changes therefore enter the authentication calculation.
+2. **Tink keyset validation.** `TinkCryptor` parses the JSON keyset and requests the Tink `Aead` primitive. Invalid JSON/keysets are rejected by Tink rather than being interpreted as raw key bytes. Existing tests cover malformed keysets, non-string keys, wrong keys and tampering.
+3. **KDF salt and cost validation.** `derive()` delegates to the shared KDF helpers, validates caller salts against the profile's salt length, rejects empty passwords and checks explicit cost overrides against the weakest frozen profile unless `allow_weak=True` is deliberately requested.
+4. **Strong default KDF profile.** Profile 2 uses scrypt `N=2^18, r=8, p=1`; profile 1 remains frozen for compatibility. The existing shared boundary tests assert that the default scrypt profile meets their configured OWASP comparison threshold.
+5. **Reader allocation ceiling is reachable.** `max_chunk_size` is forwarded by `TinkFile`, `open()`, `tinkfile.zstd`, and `tinkfile.tar`. Existing `tests/test_max_chunk_size.py` covers direct, zstd and tar access, plus invalid cap types.
+6. **Archive extraction protections.** The tar wrapper uses the shared safe-extraction and abort-on-error mixins. The project documentation correctly warns that Python's tar extraction filters require patched interpreter versions for untrusted archives.
+7. **Security reporting policy.** `SECURITY.md` now documents supported versions and private GitHub vulnerability reporting; the old template-policy finding is no longer applicable to the inspected file.
+8. **Dependency lower bound.** `pyproject.toml` now requires `cofferfile>=2.0.0,<3`, avoiding the previously reported unbounded dependency declaration.
+
+### 4. Findings
+
+#### T-4 — Medium — Legacy-format replay/splicing remains enabled by default
+
+- **Affected code:** `tinkfile/__init__.py` (`TinkFile.__init__`, `TinkCryptor._decrypt_suite_0`, `open()`); shared `cofferfile/formats.py` (`LegacyChunkFormat`, `V1ChunkFormat`).
+- **Evidence:** `allow_legacy=True` is the default in the constructor and public `open()`. The wrapper retains `_decrypt_suite_0 = _decrypt` to read old suite-0 ciphertext. The legacy format has no authenticated sequence number, stream identifier or final marker. The shared engine's CofferFile v4.0 report (2026-12-15, finding v4-C-1) describes how the reader state resets after a v1 final chunk and can then accept legacy chunks at a stream boundary.
+- **Impact:** A valid legacy ciphertext chunk encrypted under the same key can be replayed or spliced before or after a complete v1 stream when the reader accepts legacy data. This can undermine the application's assumption that the plaintext is one exclusively authenticated sequence. The attacker needs access to a valid legacy ciphertext under the target key; this finding does **not** establish arbitrary ciphertext forgery or recovery of the key.
+- **Recommendation:** For files from untrusted sources, open with `allow_legacy=False`. Plan a migration process that rewrites old files into the current format, then consider making strict mode the default in a future major release. Keep compatibility explicit for applications that still need to read historical files.
+- **Regression coverage added:** `tests/test_tink_legacy_policy.py` constructs legacy-format and current-format ciphertext streams in both orders. It checks compatibility-mode acceptance and strict-mode refusal. The test has been committed but was not executed in this review.
+
+#### T-5 — Low — Unauthenticated chunk buffering can consume substantial memory
+
+- **Affected code:** shared `cofferfile.Cryptor.decrypt()` and `DecryptReader`; TinkFile exposes the relevant option.
+- **Evidence:** The chunk length is read from the untrusted 32-byte envelope header. The engine rejects lengths above `max_chunk_size`, but a length at or below the configured cap can be accumulated before AEAD authentication. The default cap is 64 MiB. The latest CofferFile v4.0 audit (finding v4-C-4) estimates additional temporary copies during processing.
+- **Impact:** One hostile file can cause significant transient memory use; concurrent readers can multiply the pressure and cause process-level denial of service. The default cap is substantially larger than TinkFile's ordinary 64 KiB plaintext chunk size.
+- **Recommendation:** When reading untrusted files, set a workload-appropriate `max_chunk_size` close to the largest legitimate encrypted chunk. Apply concurrency limits and process/container memory limits as a second line of defence. Keep the cap large enough for the actual writer configuration and Tink prefix/AEAD overhead.
+
+#### T-6 — Low — Inherited atomic destination race requires upstream remediation
+
+- **Affected code:** TinkFile's forwarding of `atomic=True` and `nofollow=True` to `cofferfile.EncryptFile`.
+- **Evidence:** The CofferFile v4.0 audit (finding v4-C-2, 2026-12-15) reports a time-of-check/time-of-use and permission-handling concern in the shared engine's atomic temporary-file replacement path.
+- **Impact:** In a directory writable by an attacker, destination-path changes between the initial check and final replacement may violate caller expectations around symlink refusal or destination permissions. This is an engine-level finding; this TinkFile pass did not independently reproduce the filesystem race.
+- **Recommendation:** Track and remediate v4-C-2 in CofferFile, then add shared-engine regression tests for symlink swaps, hard links, ACL/mode preservation and replacement failures. Until then, do not treat `nofollow=True` plus `atomic=True` as a complete defence against an attacker who can modify the destination directory.
+
+#### T-7 — Informational — Legacy KDF profile 1 is materially weaker than the default
+
+- **Affected code:** `TinkCryptor.KDF_PROFILES` and `TinkCryptor.derive()`.
+- **Evidence:** Profile 1 uses scrypt `N=2^14, r=8, p=1`; profile 2 (the default) uses `N=2^18, r=8, p=1`. Both profiles are frozen and profile 1 remains available to reproduce older derived keysets.
+- **Impact:** Applications explicitly selecting profile 1 retain a much lower password-guessing cost than applications using the default profile. This is a compatibility trade-off, not a bypass of the default profile.
+- **Recommendation:** Use the default profile for new data. Store the profile number and salt with the encrypted data; do not silently change a profile when decrypting historical files. Consider a migration/re-encryption plan for data protected with profile 1.
+
+#### T-8 — Informational — The supplied keyset, not TinkFile, chooses the AEAD algorithm
+
+- **Affected code:** `TinkCryptor.__init__`.
+- **Evidence:** The wrapper asks the parsed keyset for a Tink `Aead` primitive and does not enforce that the keyset is specifically AES-256-GCM/RAW. The project's `SECURITY.md` already documents that alternate AEAD keysets and output-prefix modes can work; `derive()` creates the documented AES-256-GCM/RAW keyset.
+- **Impact:** A caller expecting every accepted keyset to provide AES-256-GCM may unknowingly use a different supported AEAD or output-prefix mode. This is an API-policy issue, not a demonstrated cryptographic weakness in Tink.
+- **Recommendation:** Keep the current flexibility only if it is intentional and clearly documented. If the public contract promises AES-256-GCM, validate the keyset's enabled key types and primary key policy before accepting it, and test rejection of disallowed templates.
+
+#### T-9 — Informational — Cleartext JSON keysets remain in immutable Python strings
+
+- **Affected code:** `TinkCryptor.__init__` and `self.tink_key`.
+- **Evidence:** The caller supplies a JSON keyset as a Python `str`, and the wrapper retains it on the cryptor object. Python strings are immutable and cannot be reliably zeroized.
+- **Impact:** Key material may remain in process memory until garbage collection and may be exposed by memory dumps or privileged local inspection. This does not imply that the library logs the key; no key-echo issue was established in this review.
+- **Recommendation:** Prefer Tink encrypted keysets backed by a KMS or equivalent protected key-management workflow for production. Minimize keyset copies and lifetime; do not log keysets or include them in diagnostics.
+
+### 5. CI, dependencies and release process
+
+- **GitHub Actions references:** The inspected CodeQL and PyPI workflows use version tags such as `actions/checkout@v7`, `github/codeql-action/*@v4`, `actions/setup-python@v7` and artifact actions by major tag. Major tags are convenient but mutable. Pin third-party actions to reviewed full commit SHAs and automate controlled updates.
+- **CircleCI engine install:** The workflow installs CofferFile directly from the moving GitHub `main` branch before installing TinkFile. This makes CI results less reproducible than testing only against the declared `cofferfile>=2.0.0,<3` dependency. Prefer a pinned release or exact commit for any intentional integration test against unreleased engine code.
+- **Dependency audit is non-blocking:** The CircleCI audit job uses `pip-audit` but deliberately appends `|| true`; findings are therefore informational and do not fail the pipeline. Consider a separate blocking policy for confirmed high/critical advisories, with documented exceptions.
+- **Release workflow:** PyPI Trusted Publishing via OIDC and a tag/version equality check are positive controls. This source review did not compare the published PyPI wheel/sdist with the GitHub source tree, nor verify the current trusted-publisher environment configuration.
+- **Test matrix:** CircleCI declares Python 3.9 through 3.14 and has separate lint, test, audit and build jobs. This review did not inspect the outcome of the latest CI runs.
+
+### 6. Boundary tests added in this audit
+
+`tests/test_tink_legacy_policy.py` adds four parameterized cases:
+
+1. A legacy-format stream followed by a current-format stream is readable in compatibility mode.
+2. A current-format stream followed by a legacy-format stream is readable in compatibility mode.
+3. Strict mode rejects the legacy prefix.
+4. Strict mode rejects the legacy suffix.
+
+These tests make the migration/security trade-off explicit for the Tink wrapper. They do not prove that the underlying replay risk is fixed; they deliberately characterize compatibility mode and assert the strict-mode mitigation. **Execution is pending**; run the full project suite and this file in CI before relying on the result.
+
+### 7. Prioritized recommendations
+
+1. **For untrusted input now:** set `allow_legacy=False` and a workload-specific `max_chunk_size`.
+2. **Shared engine:** address CofferFile v4-C-1 and v4-C-2; keep TinkFile and sibling wrappers synchronized with the engine fixes.
+3. **Migration:** re-encrypt legacy-format files into current format and retire profile-1 KDF use for newly created data.
+4. **Key management:** prefer KMS-protected/encrypted Tink keysets and document whether arbitrary Tink AEAD keysets are supported by design.
+5. **Supply chain:** pin GitHub Actions by full SHA, avoid mutable Git-main dependencies in CI, and define an explicit blocking policy for critical dependency advisories.
+6. **Release assurance:** compare built wheel/sdist contents and dependency metadata against the exact release tag; test the minimum and newest supported Python/dependency combinations.
+7. **Dynamic assurance:** run the complete test suite, add property-based/fuzz testing for chunk framing and state transitions, and run memory-pressure tests with concurrent hostile readers.
+
+### 8. Review limitations and verification record
+
+- Repository HEAD and selected files were retrieved from GitHub on 2026-12-17; the reviewed main commit is recorded above.
+- The latest shared-engine audit was consulted for inherited findings. Those findings are explicitly identified as upstream and are not represented as independently reproduced here.
+- Static inspection only: no local checkout or runtime was available for executing Python tests.
+- No pytest pass/fail count, fuzzing result, CodeQL result, Bandit result, pip-audit result, benchmark, PyPI artifact parity result, or filesystem race reproduction is claimed.
+- One new test file was added on the audit branch. It is not production-code remediation.
+- No cryptographic implementation code, existing tests, release files or historical reports were modified.
 
 ---
 
