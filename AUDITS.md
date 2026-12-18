@@ -8,14 +8,240 @@ compared over time.
 The shared engine (`cofferfile`) has the master report, with the cross-project
 summary of all findings: [CofferFile/AUDITS.md](https://github.com/bibi21000/CofferFile/blob/main/AUDITS.md).
 Findings of the engine are referenced here by their IDs (`F-n` for report v1.0,
-`v2-C-n` for report v2.0). Sibling reports: [CofferFile (engine)](https://github.com/bibi21000/CofferFile/blob/main/AUDITS.md) · [AesFile](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md) · [FernetFile](https://github.com/bibi21000/FernetFile/blob/main/AUDITS.md) · [NaclFile](https://github.com/bibi21000/NaclFile/blob/main/AUDITS.md).
+`v2-C-n` for report v2.0). TinkFile's own findings use `T-n` (reports v3.0 and v4.0) and `v5-n` (report v5.0). Sibling reports: [CofferFile (engine)](https://github.com/bibi21000/CofferFile/blob/main/AUDITS.md) · [AesFile](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md) · [FernetFile](https://github.com/bibi21000/FernetFile/blob/main/AUDITS.md) · [NaclFile](https://github.com/bibi21000/NaclFile/blob/main/AUDITS.md).
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v4.0** (below, first) | 2026-12-17 | OpenAI | GPT-6 (ChatGPT) |
+| **v5.0** (below, first) | 2026-12-18 | Claude (Anthropic) | Claude Sonnet 5.5 |
+| v4.0 | 2026-12-17 | OpenAI | GPT-6 (ChatGPT) |
 | v3.0 | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
 | v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
+
+---
+
+## Report v5.0 — 2026-12-18
+
+| Field | Value |
+|---|---|
+| **Report version** | 5.0 — dynamic security and robustness audit (runtime verification, fuzzing, boundary tests) |
+| **Date** | 2026-12-18 |
+| **Auditor** | Claude (Anthropic) |
+| **Agent / model version** | Claude Sonnet 5.5 |
+| **Repository** | https://github.com/bibi21000/TinkFile |
+| **Reviewed baseline** | `src.zip` supplied by the maintainer: working-tree snapshot of TinkFile 2.0.0 (files dated 2026-12-17, no git metadata, so no commit hash can be recorded), **plus** the documentation, docstring and CI edits made earlier in the same session (patch `tinkfile-points-4-et-6.patch`, summarized in §6) |
+| **Scope** | `tinkfile` wrapper (all 464 lines), the engine it runs on (`cofferfile` 2.0.1 from PyPI: framing, chunk formats, KDF, reader, writer, atomic and append paths), tar and zstd adapters, Tink keyset handling, packaging, CI and release workflows, PyPI state, documentation, previous audit history |
+| **Method** | Source review, then runtime verification: exhaustive and randomized mutation fuzzing of the container, differential testing of the file API against a reference model, key and keyset matrix, filesystem behavior, memory and CPU measurements, backward-compatibility test against the **published** tinkfile 1.0.1, packaging inspection, dependency audit |
+| **Runtime verification** | **Performed.** Linux, Python 3.12.3, tink 1.16.1, cofferfile 2.0.1, pyzstd 0.20.1. Full suite: 254 passed, 4 expected failures (see §7). `ruff` and `bandit` clean on `tinkfile/`; `pip-audit`: no known vulnerability in the three runtime dependencies; line coverage of `tinkfile/` 100 % (131 statements) |
+| **New tests** | `tests/test_audit_v5_limits.py`: 113 tests (109 pass, 4 `xfail(strict=True)` pin open findings). Six deliberate mutations of the engine are all detected by it (§7) |
+| **Previous reports** | v4.0 (GPT-6), v3.0 (GPT-6), v2.0 (Claude Sonnet 5.5), v1.0 (Vibe Code) — retained below without edits |
+
+### 1. Executive summary
+
+**Verdict: no critical or high-severity vulnerability. The cryptographic design holds up under heavy adversarial testing, but three medium-severity issues deserve action before 2.0 is relied upon: (v5-1) files written by the published tinkfile 1.0.x can be silently altered without the key when read with the default settings, (v5-2) reading with small `read()` sizes, as the README example does, buffers the whole file in memory and slows down quadratically, and (v5-3) the package on PyPI is not the audited code.**
+
+What was tested and held:
+
+- **Integrity of the container.** 15,796 mutations of a 827-byte file (every bit flip, truncation at every offset, insertions, deletions, chunk drops, duplications and swaps, stream concatenations, random garbage, 3,000 random hostile headers): **zero** accepted modifications of the data, **zero** hangs, **zero** unexpected exception types. The only bytes that can change without detection are the 20 reserved header bytes of each chunk (v5-10).
+- **Cipher agility.** All 21 Tink AEAD templates round-trip and authenticate the chunk header (a rewritten format or suite word is refused for each); key rotation works and disabled keys are refused; 17 malformed or hostile keysets (MAC keyset, empty keyset, 10 MB of junk, 100,000 nested brackets...) fail cleanly with `TinkError` and never touch an existing file.
+- **Key derivation.** Both frozen profiles match an independent `hashlib.scrypt` computation **and the keys derived by the published tinkfile 1.0.1**; about 30 boundary cases of `derive()` behave correctly.
+- **File API.** 18,000 random `read`/`seek`/`tell`/`readline`/`readinto`/`read1` operations match a reference model with zero mismatches; threads, text mode with characters split across chunks, forward seek in write mode, abort semantics, append refusal and atomic writes behave as documented.
+- **Safe extraction.** 12 hostile tar members (traversal, absolute and escaping links, devices, FIFOs, set-id bits...) produce no write outside the destination.
+- **No secret leakage.** The keyset does not appear in exception messages, reprs or tracebacks.
+
+The two findings that matter most share a theme: guarantees that are real for files written by the current code are weaker for files written by earlier releases (v5-1) and for the way the library is shown in its own documentation (v5-2).
+
+### 2. Severity summary
+
+| Severity | Count | Summary |
+|---|---:|---|
+| Critical | 0 | None established |
+| High | 0 | None established |
+| Medium | 3 | v5-1 header downgrade of suite-0 files without the key (extends T-4); v5-2 small reads buffer the whole file, quadratic time; v5-3 published package differs from the audited code |
+| Low | 5 | v5-4 `permissions` not validated; v5-5 atomic-write race reproduced (refines T-6); v5-6 release workflow not gated, mutable references; v5-7 end-of-life Python versions declared supported; v5-8 no license file in built artifacts |
+| Informational | 5 | v5-9 entry-point lookup per `open()`; v5-10 reserved header words unauthenticated; v5-11 documentation: key template and chunk-size arithmetic; v5-12 no output limits for key holders; v5-13 undocumented modes (`+`, `rw`) silently accepted |
+
+Findings v5-2, v5-4 (partly), v5-5 and v5-9 originate in the shared engine (`cofferfile` 2.0.1) but are reachable and reproduced through TinkFile; they should be mirrored in the engine's report.
+
+### 3. Status of earlier findings
+
+| ID | Earlier assessment | Status after this audit |
+|---|---|---|
+| T-4 (Medium) legacy replay at stream boundaries | Needs a valid legacy ciphertext | **Reproduced and extended**: for files written by 1.0.x no extra ciphertext is needed (v5-1). Strict mode is a verified mitigation |
+| T-5 (Low) pre-authentication memory | Estimated | **Quantified**: memory is proportional to the bytes actually supplied, about 4.7× at the default cap (64 MiB supplied: +299 MiB RSS, 0.29 s; 16 MiB: +28 MiB; declared 64 MiB but 1 MiB supplied: +0.7 MiB). `max_chunk_size=1 MiB` refuses the same file in 0.05 s with no allocation. Stays Low |
+| T-6 (Low) atomic race | Not reproduced | **Reproduced deterministically**; impact is permission inheritance, not data redirection; an explicit `permissions=` removes it (v5-5) |
+| T-7 (Info) KDF profile 1 | Frozen, weaker | Confirmed. Known-answer tests added; profile 1 and 2 outputs are identical to the published 1.0.1 |
+| T-8 (Info) keyset chooses the AEAD | Policy | Confirmed with 21 templates; all authenticate the header. Overhead per chunk table in v5-11 |
+| T-9 (Info) keyset in memory | Retained as `str` | Confirmed (`cryptor.tink_key`); additionally verified not echoed in errors, reprs or tracebacks |
+| v2-C-4 stream splice with the same key | Documented | Confirmed by design; pinned by `test_whole_streams_with_the_same_key_concatenate_by_design` |
+| v2-C-5 atomic temporary name | Open in v2 | Fixed in the inspected engine (`mkstemp` with a short fixed prefix) |
+| v2-C-6 release parity | Not compared | **Still open in substance**: see v5-3 |
+| v2-C-10 `seek()` return value in write mode | Open in v2 | Fixed (verified: `seek(5)` after 2 bytes returns 5, padding is zeros) |
+
+### 4. Verified design strengths
+
+1. **Header binding.** With cipher suite 1 the 32-byte header is associated data. Rewriting the format or suite word was refused in every case tested, for all 21 AEAD templates and for 3,000 random headers.
+2. **Fail-closed reader.** Cutting a file at any of its 827 byte offsets (including exactly on a chunk boundary, and to 0 bytes), dropping, duplicating or swapping any chunk, or splicing a chunk of another key all raise. A caller that catches the error and keeps reading never receives data beyond the corrupted chunk.
+3. **No damage before validation.** Invalid `chunk_size`, `max_chunk_size`, `write_buffer_size`, `format_version`, modes, keysets or an unusable key never truncate an existing file (38 cases).
+4. **Exact limits.** The reader accepts an encrypted chunk of exactly `max_chunk_size` bytes and refuses one more; the writer accepts `chunk_size = MAX_CHUNK_SIZE // 2` and refuses one more; the chunk count is `ceil(n / chunk_size) + 1` (an empty plaintext is one authenticated end marker, a 0-byte file is reported as truncated).
+5. **Files are private by default** (`0600` even with `umask 0`); an aborted atomic write leaves the original byte-identical and no temporary file.
+6. **Backward compatibility.** A real file written by the published 1.0.1 is read correctly in both modes (golden file embedded in the tests).
+7. **Supply chain basics.** `pip-audit` reports no known vulnerability for tink 1.16.1, cofferfile 2.0.1 and pyzstd 0.20.1; Trusted Publishing is configured in the workflow; the `cofferfile` dependency is bounded (`>=2.0.0,<3`).
+
+### 5. Findings
+
+#### v5-1 — Medium — Files written by tinkfile 1.0.x can be downgraded to "legacy" without the key (extends T-4)
+
+- **Affected code:** `TinkCryptor` (`SUITE_VERSION = 1`, `AAD_SUITE = 1`, `_decrypt_suite_0`); `cofferfile.Cryptor.decrypt()`; `cofferfile.formats.LegacyChunkFormat`.
+- **Evidence:** a chunk of a file written by 1.0.x has format 1 and cipher suite 0. A suite-0 chunk authenticates only its payload (label `envelope_chunk`): the format word of its header is **not** authenticated, and its sequence data lives inside the payload. If an attacker writes 0 in the format word of every chunk, the reader sees legacy chunks; `LegacyChunkFormat.unseal` only refuses a legacy chunk while a version-1 stream is open, which never happens, so each chunk is accepted on its own with no sequence check. Reproduced on **a real file written by tinkfile 1.0.1 from PyPI** (with cofferfile 2.0.1: first header `(size 74, format 1, suite 0)`): editing 4 bytes per chunk and removing chunk 2, a read with the defaults returns 197 bytes instead of 87 **with no error** (each chunk keeps its 26-byte inner header in the data); `allow_legacy=False` raises `LegacyFormatError`; the published 1.0.1 itself also accepts the forged file. The same forgery on a file written by 2.0 (suite 1) raises `AuthenticationError` even with the defaults.
+- **Impact:** an attacker who can modify the stored file, with **no key and no ciphertext taken from elsewhere**, can silently delete, reorder, duplicate or truncate chunks (including the end marker) of any file written by the published 1.0.x when it is read with the default settings. The data returned is polluted by 26 bytes per chunk that the attacker does not choose, which breaks rigid binary formats but not record-oriented content such as logs or line-based text. This is stronger than T-4, which requires a valid legacy chunk under the same key. Files written by 2.0 are not affected.
+- **Why it cannot be fixed by authenticating headers:** existing suite-0 ciphertexts cannot be retroactively authenticated. The only sound mitigation is to rewrite the files.
+- **Recommendation:**
+  1. Find the files to rewrite without the key: `cofferfile.read_format_info(file).suite_versions` contains `0`.
+  2. Read them with `allow_legacy=False` (this works for 1.0.x files because their chunks are format 1, and it refuses the forgery), then write them again with 2.x. Only files from 0.0.x (format 0) need `allow_legacy=True`.
+  3. Document this in `SECURITY.md` and `UPGRADING.md`, and consider a `tinkfile.migrate()` helper.
+  4. Make `allow_legacy=False` the default in the next major release.
+- **Regression coverage added:** `test_file_written_by_the_published_1_0_1_is_readable_in_both_modes`, `test_read_format_info_tells_the_files_to_rewrite`, `test_downgrade_of_a_suite_0_file_is_accepted_by_default_known_risk` (characterization: update it when the default changes), `test_downgrade_of_a_suite_0_file_is_refused_with_allow_legacy_false`, `test_downgrade_of_a_current_file_fails_authentication_even_by_default`.
+
+#### v5-2 — Medium — `read()` with small sizes buffers the whole plaintext and degrades quadratically (engine 2.0.1, reachable from TinkFile)
+
+- **Affected code:** `cofferfile.DecryptReader.read()` and `Cryptor.decrypt()` (`unsent_data`).
+- **Evidence:** every `read(n)` reads another 64 KiB of ciphertext even when plaintext is already pending, because `decrypt()` sets `needs_input = True` on entry. With `n` smaller than a chunk the input consumption exceeds the output, so the pending buffer grows to almost the whole file (instrumented: 57,312 bytes added per call, 3.5 MiB pending out of a 4 MiB file), and each call copies the pending buffer (`ret[size:]`), which makes the time quadratic. Measured (random data, tracemalloc peak):
+
+  | File | `read(8888)` | `read(65536)` | `read(1 MiB)` |
+  |---|---|---|---|
+  | 8 MiB | 0.36 s, 21 MiB | 0.09 s, 12 MiB | 0.03 s, 2.6 MiB |
+  | 16 MiB | 1.42 s, 42 MiB | 0.31 s, 24 MiB | 0.04 s, 2.6 MiB |
+  | 32 MiB | 7.78 s, 84 MiB | 1.07 s, 48 MiB | 0.06 s, 2.6 MiB |
+
+  Also affected (32 MiB file): `seek(0, SEEK_END)` 10.4 s, forward `seek` 6.1 s, binary `readlines()` 6.1 s; text mode iterating lines (24 MiB): 4.2 s and 63 MiB. Not affected: `verify()` (0.06 s, 2.6 MiB), the zstd layer (`read(8888)` on 24 MiB: 0.06 s, 2.9 MiB) and tar extraction (0.06 s, 2.9 MiB), because they read in large blocks. Extrapolating the quadratic trend, a 1 GiB file read with `read(8888)` would take roughly two hours and several GiB of memory (extrapolation, not measured).
+- **Impact:** the **README example** for decrypting existing files uses `fin.read(8888)`; any file of more than a few tens of MiB read that way exhausts time or memory. No data is corrupted: this is a robustness and availability defect, but it defeats the stated purpose of chunked encryption ("to reduce memory footprint").
+- **Recommendation:** in the README, read with large blocks (`1024 * 1024`, or `shutil.copyfileobj(fin, fout, 1 << 20)`). In the engine, do not read new ciphertext while the pending plaintext covers the request, and serve the pending plaintext from a `bytearray` with an offset (`del buf[:n]`) or a `memoryview` instead of slicing a `bytes` object on every call; make `seek()` skip with larger blocks.
+- **Regression coverage added:** `test_reading_with_1_mib_blocks_uses_bounded_memory` (passes today); `test_reading_with_small_blocks_must_not_buffer_the_file` (`xfail(strict=True)`: it will fail with XPASS when the engine is fixed, remove the marker then).
+
+#### v5-3 — Medium — The package on PyPI is not the audited code (v2-C-6 still open)
+
+- **Evidence (PyPI project page, stored copy dated 2026-12-17 21:33 UTC):** the latest release is **1.0.1** (2026-12-07), uploaded with `twine/7.0.0` and **without Trusted Publishing**: PyPI shows "Loss of provenance" (1.0.0 had full provenance). **2.0.0 is not published**, although `pyproject.toml`, README and `SECURITY.md` describe it as the supported version. The metadata of 1.0.1 requires `cofferfile` **without a bound**; installed today in a clean environment it pulls cofferfile 2.0.1, works, and writes chunks `(format 1, suite 0)` (verified), i.e. exactly the files exposed to v5-1. The project URL "Changelog" of 1.0.1 points to `blob/master`, while the current `pyproject.toml` uses `main`.
+- **Impact:** a user who follows `pip install tinkfile` gets a release that has no header authentication, is outside the supported range stated in `SECURITY.md`, and whose provenance cannot be verified. The mitigations documented for 2.0 (`allow_legacy`, `max_chunk_size`, ...) are not available to them.
+- **Recommendation:** release 2.0.x through the tag-triggered workflow (Trusted Publisher, hence provenance and attestations), never by manual `twine upload`; then yank 1.0.1 with a reason pointing to the upgrade notes; compare the built wheel and sdist with the tag before publishing.
+
+#### v5-4 — Low — `permissions` is not validated
+
+- **Affected code:** `cofferfile.EncryptFile._open_file()` / `_open_atomic()`, forwarded by `TinkFile`.
+- **Evidence:** `permissions=-1` creates the file with mode `0o7777` (setuid, setgid, sticky, read-write-execute for everybody, minus the umask: `0o7755` with umask 022); `0o4755` and `0o7777` are accepted; `permissions='600'` fails with a late `TypeError`.
+- **Impact:** a sentinel such as `-1` or a value read from a configuration file silently produces a file with set-id and world-writable bits. Low, because the caller supplies the value and the content is encrypted.
+- **Recommendation:** require an `int` in `0 <= permissions <= 0o777`, refuse set-id and sticky bits, and raise `ValueError` before anything is opened.
+- **Regression coverage added:** `test_permissions_outside_0_to_0o777_must_be_refused` (3 cases, `xfail(strict=True)`).
+
+#### v5-5 — Low — Atomic write: race reproduced, impact is mode inheritance (refines T-6)
+
+- **Affected code:** `cofferfile.EncryptFile._open_atomic()` (`os.path.islink`, then `shutil.copymode(dest, tmp)`).
+- **Evidence:** the race of T-6 is reproduced deterministically: after the `nofollow` check passes, the destination is swapped for a symbolic link to a `0644` file; `copymode` follows the link and the new file ends up `0644` instead of `0600`. `os.replace` does not follow the link, so the link's target is **not** written and its content is **not** redirected. With an explicit `permissions=0o600` the final mode is `0600` even when the race happens.
+- **Impact:** the file exposed is the encrypted one, and the attacker needs write access to the directory (where they could already delete or replace the file). Low.
+- **Recommendation:** when `permissions` is `None`, take the mode from an `lstat` of the destination and copy it only if the destination is a regular file; keep `0600` otherwise. Meanwhile pass `permissions=` explicitly with `atomic=True` in shared directories.
+- **Regression coverage added:** `test_atomic_write_race_on_nofollow_known_risk_and_explicit_permissions_fix` (characterization), `test_atomic_write_leaves_no_temporary_file_and_keeps_the_old_one_on_error`.
+
+#### v5-6 — Low — The release workflow is not gated and uses mutable references
+
+- **Evidence (`.github/workflows/python-publish.yml`):** any tag `v*` triggers build and publication; the `build` job checks the tag against the version and runs `twine check`, but **no test, lint or `pip-audit` job is required** before `publish-pypi` (the tests run on CircleCI, which cannot gate a GitHub workflow). The actions are referenced by major tag (`actions/checkout@v7`, `download-artifact@v8`...) and the publishing action by a **branch** (`pypa/gh-action-pypi-publish@release/v1`); `codeql.yml` uses tags too. Only `static.yml` and `pip-audit.yml` pin commit SHAs, although `dependabot.yml` states that the actions are pinned. The build uses `python-version: "3.x"`.
+- **Impact:** a tag pushed on a broken or vulnerable commit is published; a compromised upstream action tag would run with `id-token: write`. Whether the GitHub `pypi` environment requires a reviewer was not verifiable.
+- **Recommendation:** call the test, lint and `pip-audit` workflows from the release workflow (`needs`), pin every action to a reviewed SHA (Dependabot can update them), protect the `pypi` environment with a required reviewer, pin the Python version of the build, and add `persist-credentials: false` to the checkout.
+
+#### v5-7 — Low — End-of-life Python versions are declared supported
+
+- **Evidence:** `requires-python = ">= 3.9"`, classifiers 3.9 and 3.10, CI matrix 3.9 to 3.14. According to the CPython release schedules (PEP 596, PEP 619) Python 3.9 reached end of life in October 2025 and 3.10 in October 2026. On 3.9, `tink` is unpinned (`"tink; python_version < '3.10'"`) and, per the comment in `pyproject.toml`, resolves to the 1.14 series. The library's own safe-extraction depends on `tarfile` filters, whose fixes land only in supported interpreters.
+- **Impact:** users on unsupported interpreters get no tarfile or `ssl` security fixes; the oldest Tink is used on 3.9.
+- **Recommendation:** raise `requires-python` to 3.11 or 3.12 at the next major release, drop the classifiers and CI entries, and keep a supported-Python policy in `SECURITY.md`.
+
+#### v5-8 — Low — The built artifacts carry no license file
+
+- **Evidence:** `python -m build` produces a wheel with `tinkfile/*.py` and `dist-info` only, and an sdist with `tinkfile/`, `README.md`, `pyproject.toml` and `PKG-INFO`: **no `LICENSE`** (0 matches in either artifact), no tests, no `CHANGELOG.md`, `SECURITY.md` or `UPGRADING.md`. The `[tool.hatch.build] include = ["/tinkfile"]` list excludes them and `pyproject.toml` has no `license-files`. `twine check --strict` passes.
+- **Impact:** the MIT license text, which must accompany copies, is missing from what is distributed; downstream packagers cannot run the tests from the sdist.
+- **Recommendation:** add `license = "MIT"` and `license-files = ["LICENSE"]`, include the tests and the policy documents in the sdist, and remove the `packages = [...]` key from `[project]` (it is not a PEP 621 field) and `allow-direct-references` (unused).
+
+#### v5-9 — Informational — The cryptor is resolved through an entry-point lookup on every `open()`
+
+- **Affected code:** `cofferfile.EncryptFile.cryptor_factory()` (`importlib.metadata.entry_points(group="cofferfile.cryptor", name="tink")`), reached through `TinkFile`'s `cryptor='tink'`.
+- **Evidence:** `open()` plus a tiny read costs 6.6 ms, of which about 5.8 ms is this lookup (0.8 ms with it bypassed) in an environment with 189 installed distributions; the cost grows with the number of installed packages. The lookup also requires the distribution metadata: running from a source tree without installing the project fails with `ValueError: Problem loading tink : found 0 matches` (observed as test failures), which also affects frozen or vendored applications. A second installed distribution registering the name `tink` makes it fail closed (`found 2 matches`).
+- **Impact:** latency for workloads that open many small files; surprising failure without metadata; no integrity impact (the result is checked to be a `Cryptor` subclass).
+- **Recommendation:** cache the resolution in the engine (`functools.lru_cache`), or let the wrapper pass its class directly.
+- **Coverage:** the exhaustive tests bypass the lookup through the `fast_cryptor` fixture, so they run in seconds.
+
+#### v5-10 — Informational — Reserved header words are not authenticated
+
+- **Evidence:** bytes 12 to 31 of every chunk header (words 3 to 7) are written as 0, ignored by the reader and set to 0 in the associated data. Flipping any of their 160 bits per chunk is accepted with identical data (1,440 of the 6,616 single-bit flips of the fuzz file).
+- **Impact:** the file is malleable: a hash of the encrypted file is not an integrity check, a file can be altered without changing its content, and the words can carry 20 hidden bytes per chunk (covert channel). Not an attack on confidentiality or on the data.
+- **Recommendation:** authenticate the reserved words in the next cipher suite, or reject non-zero values.
+- **Regression coverage added:** `test_reserved_header_words_are_not_authenticated_known_risk` (characterization) and the exhaustive `test_every_single_bit_flip_is_detected_except_in_the_reserved_header_words`.
+
+#### v5-11 — Informational — Documentation: key template and chunk-size arithmetic
+
+- **Evidence:** the README builds the example key with `AES128_GCM` (128-bit key, `TINK` output prefix), while `SECURITY.md` and `UPGRADING.md` describe an AES-256-GCM, RAW keyset; `SECURITY.md` does say that other templates work. Nothing tells the reader how large `max_chunk_size` must be. Measured overhead per chunk, version 1 header included (add it to `chunk_size`; the reader needs `max_chunk_size >=` the result):
+
+  | Keyset template | RAW / no prefix | `TINK` prefix |
+  |---|---:|---:|
+  | AES-GCM, AES-GCM-SIV (128 or 256) | 54 | 59 |
+  | AES-EAX (128 or 256), AES128-CTR-HMAC | 58 | 63 |
+  | AES256-CTR-HMAC-SHA256 | 74 | 79 |
+  | XChaCha20-Poly1305 | 66 | 71 |
+  | XAES-256-GCM (192-bit nonce) | 66 | 71 |
+
+- **Recommendation:** use `AES256_GCM_RAW` or `XCHACHA20_POLY1305` in the README example (random 96-bit nonces limit AES-GCM to about 2^32 chunks per key; `derive()` with a fresh salt per file avoids it), state the overhead formula next to `max_chunk_size`, and replace `read(8888)` by 1 MiB reads (v5-2).
+- **Regression coverage added:** `test_max_chunk_size_is_inclusive_and_overhead_is_54_bytes` (6 sizes), `test_every_aead_template_round_trips_and_authenticates_the_chunk_header` (7 templates).
+
+#### v5-12 — Informational — No output-size limits for key holders (tar and zstd)
+
+- **Evidence:** a 256 MiB archive of zeros is 8 KiB once compressed and encrypted (ratio 31,518:1, built in 0.1 s); `extractall` wrote the 256 MiB in 0.2 s. The API offers no limit on total size or number of members. `DParameter.windowLogMax` is accepted and works (a frame that needs a larger window raises `ZstdError`), but it bounds the decoder's memory, not the volume of output.
+- **Impact:** only a holder of the key can build such an archive (the data is authenticated), so this concerns shared keys between parties that do not trust each other: disk or memory exhaustion by a decompression or archive bomb.
+- **Recommendation:** document it in `SECURITY.md`; for untrusted writers, extract member by member with an application-level cap on bytes, and set `windowLogMax`.
+- **Regression coverage added:** `test_zstd_decoder_window_limit_bounds_the_memory_of_a_hostile_frame`.
+
+#### v5-13 — Informational — `+` in modes is accepted and ignored
+
+- **Evidence:** the mode is read from its first letter: `'wb+'` behaves as `'wb'`, `'r+'` and `'rb+'` as `'rb'`, `'ab+'` as an append, **`'rw'` as `'rb'`**, and `mode=None` means `'rb'`. Truly invalid modes (`'z'`, `''`, `5`, `'wU'`, and `'wt'` for the binary class) raise `ValueError` without touching the file.
+- **Impact:** a caller expecting read-write, or typing `'rw'`, silently gets read-only or write-only behavior. Cosmetic.
+- **Recommendation:** accept only the documented modes and raise `ValueError` for anything else, including `+` and unknown letters.
+
+### 6. CI, dependencies and release process
+
+Corrections and additions to section 5 of report v4.0, checked on the supplied tree:
+
+- **Dependency audit is now blocking.** `.github/workflows/pip-audit.yml` (GitHub Actions, Python 3.9 to 3.14, weekly) fails on a vulnerability; the CircleCI audit job with `|| true` no longer exists. `pip-audit` found no known vulnerability on 2026-12-18 for `tink==1.16.1`, `cofferfile==2.0.1`, `pyzstd==0.20.1`.
+- **Actions pinning is partial** (see v5-6): SHA pins in `static.yml` and `pip-audit.yml`, tags and a branch in `python-publish.yml` and `codeql.yml`.
+- **CircleCI still installs cofferfile from the moving `main` branch** (`pip install cofferfile@git+https://github.com/bibi21000/CofferFile`) although 2.0.1 is on PyPI; the result of CI therefore depends on unreleased engine code.
+- **A CI bug was found and fixed during this session:** the `build` job ran `python - \<<'PY'`; the escaped `<` made bash look for a file named `PY`, so the wheel-content check could not run. The same patch removes the non-existent `[cli]` extra from the clean-install check, makes that check run a write and read round trip with `tinkfile` and `tinkfile.zstd`, lists all three modules in the wheel check, and runs `bandit` in the `lint` job.
+- **Edits of the previous step of this session**, applied to the audited tree: `SECURITY.md` and `README.md` qualify the guarantees on chunk order and stream end by `allow_legacy` and advise `allow_legacy=False` for untrusted files; docstrings of `TinkFile`, `tinkfile.zstd.TinkFile` and `open()` no longer describe a gzip header or an AES key; dead condition `tink_key is None` removed from `TinkCryptor.__init__`; `CHANGELOG.md` updated. 145 pre-existing tests passed before and after.
+
+### 7. Tests added in this audit
+
+`tests/test_audit_v5_limits.py` — 113 tests, about 7 seconds. Run it alone with `pytest tests/test_audit_v5_limits.py --no-cov`. Three kinds of test, stated in the module docstring:
+
+- **Plain tests** pin guarantees: exact size limits (`max_chunk_size` inclusive, chunk count formula, 54-byte overhead, writer upper bound), exhaustive single-bit-flip and truncation sweeps, chunk drop, duplication and swap, foreign-key splice, behavior after an error, header words out of range, key derivation known answers (both profiles, identical to the published 1.0.1) and frozen profile parameters, one-off boundary values of `derive()`, the golden file written by tinkfile 1.0.1, differential random reads and seeks against a model, text mode with split characters, threads, append and atomic-write edge cases, 16 invalid-argument and invalid-keyset cases, 7 AEAD templates, key rotation, 7 hostile tar members and set-id and world-writable bits, zstd decoder window limit.
+- **`known_risk` tests** characterize behavior that is by design today (v5-1, v5-5, v5-10, same-key stream concatenation). They fail when the behavior changes: update the test and this file together.
+- **`xfail(strict=True)` tests** state the desired behavior of open findings (v5-2, v5-4). They fail with XPASS when the finding is fixed; remove the marker then.
+
+**Mutation control.** To check that the tests detect regressions, six deliberate breakages of the engine were applied one at a time; each is caught: sequence check disabled (`test_truncation_at_every_offset_is_detected`), truncation check disabled, chunk header no longer authenticated (`test_every_single_bit_flip...`), default KDF profile changed (`test_kdf_profiles_are_frozen`), `max_chunk_size` off by one (`test_max_chunk_size_is_inclusive...`), `allow_legacy=False` ignored (`test_downgrade_..._refused_with_allow_legacy_false`).
+
+### 8. Prioritized recommendations
+
+1. **Publish 2.0.x through the tag workflow and yank 1.0.1** (v5-3); until then document that `pip install tinkfile` does not give the audited code.
+2. **Migrate files written by 1.0.x**: detect with `read_format_info`, read with `allow_legacy=False`, rewrite; document it; plan `allow_legacy=False` as the default in the next major release (v5-1).
+3. **Fix the README examples now** (1 MiB reads, `AES256_GCM_RAW`, overhead formula) and the reader in the engine (v5-2, v5-11).
+4. **Gate the release** on tests, lint and `pip-audit`, pin all actions by SHA, protect the `pypi` environment (v5-6).
+5. **Validate `permissions`** and take the atomic mode from `lstat` (v5-4, v5-5).
+6. **Packaging and support policy**: license file and tests in the sdist, drop Python 3.9 and 3.10 (v5-7, v5-8).
+7. **Next cipher suite**: authenticate the reserved header words (v5-10).
+8. **Engine ergonomics**: cache the entry-point lookup, reject `+` in modes, document extraction limits (v5-9, v5-12, v5-13).
+9. **Dynamic assurance in CI**: run `tests/test_audit_v5_limits.py` on the whole Python matrix; add a scheduled job with a larger mutation corpus and a memory-bound test of hostile readers.
+
+### 9. Review limitations and verification record
+
+- **Environment:** Linux, Python 3.12.3, tink 1.16.1, cofferfile 2.0.1 (PyPI, not the `main` branch used by the CircleCI job), pyzstd 0.20.1, pytest, ruff 0.17.8, bandit, pip-audit 2.10.1. Network access allowed fetching the published tinkfile 1.0.1 and PyPI metadata.
+- **Executed:** the full suite (145 existing tests plus 113 new: 254 passed, 4 expected failures); the fuzzing campaigns and measurements quoted above (scripts were run from a scratch directory; the deterministic parts are now in the test file); build of wheel and sdist with `twine check --strict`; coverage; `ruff`, `bandit`, `pip-audit`; the replay of the CircleCI `build` and `lint` commands extracted from the YAML (except `pip install --upgrade pip`, which the sandbox forbids).
+- **Not executed:** the CircleCI and GitHub Actions pipelines themselves, CodeQL, other Python versions (3.9 to 3.11, 3.13, 3.14), Windows and macOS (permission and symlink tests are skipped on Windows), network file systems, multi-process concurrency, and the engine's own test suite.
+- **tarfile CVE bypass not testable:** the sandbox Python (3.12.3) is older than the fixed 3.12.11, so the library emits `UnpatchedTarfileWarning` as designed; the safe-extraction results above are those of that interpreter and do not prove resistance to CVE-2025-4517 and related bypasses.
+- **Extrapolations** (quadratic time for a 1 GiB file in v5-2) are labeled as such. The Python end-of-life dates are those of the published schedules, not verified against a live source. GitHub repository and environment settings (required reviewers, branch protection) could not be inspected.
+- **Changes made by this audit:** this report and `tests/test_audit_v5_limits.py`. No production code was modified by this step; the edits of §6 belong to the previous step of the session. No historical report was modified.
 
 ---
 
