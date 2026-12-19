@@ -6,8 +6,10 @@ Conventions
 * ``known_risk`` tests *characterize* a behavior the audit reports as a risk but
   that is by design today. They fail the day the behavior changes: update the test
   and AUDITS.md together.
-* ``xfail(strict=True)`` tests state the *desired* behavior of an open finding. They
-  turn into a failure (XPASS) when the finding is fixed: remove the marker then.
+* ``xfail(strict=True)`` tests (none today) state the *desired* behavior of an open finding.
+  They turn into a failure (XPASS) when the finding is fixed: remove the marker then.
+  v5-2, v5-4 and v5-10 were fixed in cofferfile 2.0.2 (which TinkFile requires): their tests are
+  plain tests.
 
 Run only these tests: ``pytest tests/test_audit_v5_limits.py --no-cov``.
 """
@@ -49,7 +51,7 @@ OTHER_KEY = TinkCryptor.derive("audit v5 other key", N=2 ** 10, allow_weak=True)
 # RAW AES-256-GCM keyset (what derive() makes): 12 bytes nonce + 16 bytes tag, plus the 26
 # bytes of the version 1 chunk header (version, stream id, counter, flags) in the plaintext.
 CHUNK_OVERHEAD = 12 + 16 + 26
-RESERVED_BYTES = range(12, 32)   # header words 3..7: written as 0, ignored, not authenticated
+RESERVED_BYTES = range(12, 32)   # header words 3..7: written as 0, refused when not 0 (cofferfile 2.0.2)
 
 
 @pytest.fixture
@@ -177,26 +179,25 @@ def small_blob():
     return encrypt(PLAIN_SMALL, chunk_size=7)
 
 
-def test_every_single_bit_flip_is_detected_except_in_the_reserved_header_words(small_blob, fast_cryptor):
-    """Every bit of the file is covered by authentication, except the 5 reserved words of each
-    header (finding v5-10: see test_reserved_header_words_are_not_authenticated)."""
-    undetected = set()
+def test_every_single_bit_flip_is_detected(small_blob, fast_cryptor):
+    """Every bit of the file is covered: by the authentication, or, for the 5 reserved words of
+    each header, by their refusal when they are not 0 (finding v5-10, fixed in cofferfile 2.0.2;
+    before, 160 bits per chunk could change without any error)."""
+    reserved, start = set(), 0
+    for chunk in split_chunks(small_blob):
+        reserved.update(start + offset for offset in RESERVED_BYTES)
+        start += len(chunk)
     for offset in range(len(small_blob)):
         for bit in range(8):
             mutated = bytearray(small_blob)
             mutated[offset] ^= 1 << bit
             try:
                 result = decrypt(bytes(mutated))
-            except (CofferError, ValueError, EOFError):
+            except (CofferError, ValueError, EOFError) as error:
+                if offset in reserved:
+                    assert isinstance(error, UnsupportedVersionError), (offset, bit, error)
                 continue
-            assert result == PLAIN_SMALL, f"modified data accepted (byte {offset}, bit {bit})"
-            undetected.add(offset)
-    reserved, start = set(), 0
-    for chunk in split_chunks(small_blob):
-        reserved.update(start + offset for offset in RESERVED_BYTES)
-        start += len(chunk)
-    assert undetected <= reserved
-    assert undetected == reserved        # and every one of them really is malleable
+            pytest.fail(f"modification accepted (byte {offset}, bit {bit}): {result!r}")
 
 
 def test_truncation_at_every_offset_is_detected(small_blob, fast_cryptor):
@@ -249,14 +250,32 @@ def test_reader_never_delivers_data_after_a_corrupted_chunk():
     assert data.startswith(received)
 
 
-def test_reserved_header_words_are_not_authenticated_known_risk(small_blob):
-    """known_risk (v5-10): 20 bytes per chunk can change without any error. A hash of the
-    encrypted file is therefore not an integrity check, and the bytes can carry a covert
-    channel. Fix = authenticate the reserved words (new cipher suite)."""
-    mutated = bytearray(small_blob)
+def test_non_zero_reserved_header_words_are_refused(small_blob, tmp_path):
+    """v5-10 (fixed in cofferfile 2.0.2): the file is no longer malleable, a hash of it is an
+    integrity check again, and the 20 bytes cannot carry hidden data. A release which gives the
+    words a meaning is not silently misread either: the error says so."""
     for offset in RESERVED_BYTES:
+        mutated = bytearray(small_blob)
         mutated[offset] = 0xAB
-    assert decrypt(bytes(mutated)) == PLAIN_SMALL
+        with pytest.raises(UnsupportedVersionError, match="reserved"):
+            decrypt(bytes(mutated))
+    # the size is checked after: a hostile size with a reserved word set is a version error
+    hostile = bytearray(small_blob)
+    struct.pack_into("<I", hostile, 0, 2 ** 31)
+    with pytest.raises(ValueError, match="too large"):
+        decrypt(bytes(hostile))
+    hostile[31] = 1
+    with pytest.raises(UnsupportedVersionError, match="reserved"):
+        decrypt(bytes(hostile))
+    # appending reads the header of the last chunk
+    last = len(small_blob) - len(split_chunks(small_blob)[-1])
+    damaged = bytearray(small_blob)
+    damaged[last + 20] = 7
+    path = tmp_path / "reserved.enc"
+    path.write_bytes(bytes(damaged))
+    with pytest.raises(UnsupportedVersionError, match="reserved"):
+        tinkfile.open(str(path), "ab", tink_key=KEY)
+    assert path.read_bytes() == bytes(damaged)
 
 
 def test_whole_streams_with_the_same_key_concatenate_by_design(small_blob):
@@ -442,15 +461,40 @@ def test_reading_with_1_mib_blocks_uses_bounded_memory(tmp_path):
     assert peak < 4 << 20                    # a few buffers (measured: 2.6 MiB), not the 8 MiB file
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "v5-2 (cofferfile 2.0.1 DecryptReader/Cryptor.decrypt): each read() pulls 64 KiB of "
-    "ciphertext even if less was asked and plaintext is already pending, so the pending "
-    "buffer grows to the size of the file (and copies make it quadratic in time)."))
-def test_reading_with_small_blocks_must_not_buffer_the_file(tmp_path):
-    """The README example reads with read(8888): memory must not grow with the file."""
-    total, peak = _peak_of_small_reads(tmp_path, 4, 8888)
+@pytest.mark.parametrize("read_size", [100, 8888, 65536])
+def test_reading_with_small_blocks_does_not_buffer_the_file(tmp_path, read_size):
+    """v5-2 (fixed in cofferfile 2.0.2: 2.0.1 pulled 64 KiB of ciphertext at every read(), so with
+    the default 8 KiB buffer the decrypted surplus piled up to the size of the file). The README
+    example reads with read(8888): memory must not grow with the file."""
+    total, peak = _peak_of_small_reads(tmp_path, 4, read_size)
     assert total == 4 << 20
-    assert peak < (1 << 20)                  # measured today: about 2.6 times the file (4 MiB)
+    assert peak < (1 << 20)                  # measured before the fix: about 2.6 times the file (4 MiB)
+
+
+def test_seek_text_mode_and_readlines_do_not_buffer_the_file(tmp_path):
+    """v5-2 (fixed in cofferfile 2.0.2): the engine skipped by 8 KiB blocks and TextIOWrapper
+    reads by 8 KiB: both made the memory and the time grow with the file."""
+    path = str(tmp_path / "lines.enc")
+    line = "lorem ipsum dolor sit amet\n"
+    with tinkfile.open(path, "wt", tink_key=KEY, encoding="ascii") as f:
+        for _ in range((12 << 20) // len(line)):
+            f.write(line)
+    size = os.path.getsize(path)
+    assert size > 12 << 20
+    gc.collect()
+    tracemalloc.start()
+    try:
+        with tinkfile.open(path, "rt", tink_key=KEY, encoding="ascii") as f:
+            assert sum(1 for _ in f) == (12 << 20) // len(line)
+        with tinkfile.open(path, "rb", tink_key=KEY) as f:
+            end = f.seek(0, 2)
+            assert f.seek(1 << 20) == 1 << 20 and f.tell() == 1 << 20      # backward: decrypt again
+            assert f.seek(end - 10) == end - 10 and len(f.read()) == 10      # forward by blocks
+            assert f.seek(end + 100) == end and f.read() == b""              # clamped at the end
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 << 20                      # skipping uses 1 MiB blocks; before the fix: over 100 MiB
 
 
 # ----------------------------------------------------------------------------------------
@@ -461,19 +505,36 @@ def mode_of(path):
     return stat.S_IMODE(os.stat(path).st_mode)
 
 
+@pytest.mark.parametrize("permissions", [-1, 0o1000, 0o4755, 0o7777, 2 ** 32, True, "600", 1.5])
+def test_permissions_outside_0_to_0o777_are_refused_before_anything_is_opened(tmp_path, permissions):
+    """v5-4 (fixed in cofferfile 2.0.2): -1 used to create the file with mode 0o7777 (setuid,
+    setgid, sticky, rwx for everybody) and set-id bits were accepted."""
+    created = tmp_path / "new.enc"
+    with pytest.raises(ValueError, match="permissions"):
+        tinkfile.open(str(created), "wb", tink_key=KEY, permissions=permissions)
+    assert not created.exists()
+    existing = tmp_path / "old.enc"
+    existing.write_bytes(b"PRECIOUS")
+    with pytest.raises(ValueError, match="permissions"):
+        tinkfile.open(str(existing), "wb", tink_key=KEY, permissions=permissions, atomic=True)
+    with pytest.raises(ValueError, match="permissions"):
+        TinkFile(str(existing), "wb", tink_key=KEY, permissions=permissions)
+    assert existing.read_bytes() == b"PRECIOUS"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["old.enc"]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
-@pytest.mark.parametrize("permissions", [-1, 0o4755, 0o7777])
-@pytest.mark.xfail(strict=True, reason=(
-    "v5-4: permissions is not validated: -1 gives 0o7777 (setuid, setgid, sticky, rwx for "
-    "everybody), and set-id bits are accepted."))
-def test_permissions_outside_0_to_0o777_must_be_refused(tmp_path, permissions):
-    path = tmp_path / "p.enc"
+@pytest.mark.parametrize("permissions", [None, 0, 0o400, 0o600, 0o640, 0o777])
+def test_permissions_inside_the_range_are_applied_exactly(tmp_path, permissions):
+    previous = os.umask(0)
     try:
+        path = tmp_path / "ok.enc"
         with tinkfile.open(str(path), "wb", tink_key=KEY, permissions=permissions) as f:
             f.write(b"x")
-    except ValueError:
-        return
-    pytest.fail(f"permissions={permissions!r} accepted, mode {oct(mode_of(path))}")
+        assert mode_of(path) == (0o600 if permissions is None else permissions)
+        path.chmod(0o600)
+    finally:
+        os.umask(previous)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
@@ -796,22 +857,195 @@ def test_tar_hostile_members_are_refused_and_nothing_is_written_outside(tmp_path
     assert list(destination.iterdir()) == []
 
 
-def test_tar_setuid_and_world_writable_bits_are_cleared_on_extraction(tmp_path):
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_tar_extraction_clears_set_id_bits_and_ignores_the_modes_of_directories(tmp_path):
+    """tarfile's 'data' filter masks a file mode with 0o755 and *ignores* the mode of a directory:
+    it is created with 0o777 minus the umask of the process, whatever the archive says (so the
+    result depends on the umask: 0o775 with 002, 0o755 with 022). The test fixes the umask."""
     import tinkfile.tar
     path = str(tmp_path / "bits.tar.enc")
     with tinkfile.tar.open(path, "w", tink_key=KEY) as t:
         suid = tarfile.TarInfo("suid")
         suid.mode = 0o4777
         t.addfile(suid)
-        wwdir = tarfile.TarInfo("wwdir")
-        wwdir.type, wwdir.mode = tarfile.DIRTYPE, 0o777
-        t.addfile(wwdir)
+        for name, mode in (("wwdir", 0o777), ("privdir", 0o700)):
+            directory = tarfile.TarInfo(name)
+            directory.type, directory.mode = tarfile.DIRTYPE, mode
+            t.addfile(directory)
     destination = tmp_path / "dest"
     destination.mkdir()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UnpatchedTarfileWarning)
-        with tinkfile.tar.open(path, "r", tink_key=KEY) as t:
-            t.extractall(str(destination))
-    if os.name != "nt":
-        assert not mode_of(destination / "suid") & 0o7000
-        assert not mode_of(destination / "wwdir") & 0o022
+    previous = os.umask(0o022)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UnpatchedTarfileWarning)
+            with tinkfile.tar.open(path, "r", tink_key=KEY) as t:
+                t.extractall(str(destination))
+    finally:
+        os.umask(previous)
+    assert mode_of(destination / "suid") == 0o755            # set-id and group/other write cleared
+    assert mode_of(destination / "wwdir") == 0o755           # archive says 0o777: ignored
+    assert mode_of(destination / "privdir") == 0o755         # archive says 0o700: ignored too
+
+
+# ----------------------------------------------------------------------------------------
+# Files written by real old releases, and the behavior of cofferfile 2.0.2
+# ----------------------------------------------------------------------------------------
+
+# A throw-away AES-256-GCM keyset, used only to write the two files below.
+OLD_KEY = '{\n  "primaryKeyId": 38645157,\n  "key": [\n    {\n      "keyData": {\n        "typeUrl": "type.googleapis.com/google.crypto.tink.AesGcmKey",\n        "value": "GiAgVwOUtdRSja1Wg0rm4q9m6/ZOo4Ankzl5JgtyijN/Gw==",\n        "keyMaterialType": "SYMMETRIC"\n      },\n      "status": "ENABLED",\n      "keyId": 38645157,\n      "outputPrefixType": "RAW"\n    }\n  ]\n}'
+OLD_PLAIN = b"old release data " * 6
+
+# tinkfile 0.0.2 + cofferfile 0.0.10 (PyPI), chunk_size=50: format 0, cipher suite 0.
+OLD_0_0_2 = bytes.fromhex(
+    "4e00000000000000000000000000000000000000000000000000000000000000a1bb42e420afc4d41c95978b364720db"
+    "4ff00b3300db46d6ac30dc3d09a73de5772b70939206c192e34eba9a2adf19a70c45b4b50b1f21e08ef82617fa440c7f"
+    "827c55cbf9af8adc067322d032a64e00000000000000000000000000000000000000000000000000000000000000455c"
+    "fc0e49e7e79d9ed49a760c5d05c6c0f156fb1abc16e852c5b88ded547855e98dfc12fb121e3af8b974fec102ce47255d"
+    "2a8d5558ca53088c76e623afb964e88755239a35260a80787468ddcd1e00000000000000000000000000000000000000"
+    "00000000000000000000000091530269b235538306b9449af553ff92e5f215e34ea496f585353bd8266d"
+)
+# tinkfile 1.0.0 + cofferfile 1.0.0 (PyPI), chunk_size=50: format 1, cipher suite 0.
+OLD_1_0_0 = bytes.fromhex(
+    "68000000010000000000000000000000000000000000000000000000000000002fda49b7df795735d1964f816bcb3f52"
+    "23f152c15cb19fd7dd2a548f1da1e1970d8929e4f66fea843b0eaba1fbdfd22faaa9342c6fd720b9aec91f817e75d35d"
+    "ffb2bc6d3aed5e72fbf332a7d7e36b1d62d5644758f1683c15d08421362e53c59363106e75bcc3b86800000001000000"
+    "000000000000000000000000000000000000000000000000fe57daaa0692c880026c9f93cba6eb8ad6ac886d3e7b6cbc"
+    "f5b64b16a366afc4ca00013d64444de495cee4d9274e907b034d29ccec8d103528a5030cccef192d772bc8ebb08e43d1"
+    "ca50331cbc352f475897ade890b86363c65af9feaf54dd8514bb7bc7f8b62c0e38000000010000000000000000000000"
+    "00000000000000000000000000000000bc7fa248503e67f60782c6b9919858362e54e0fde19b719288b04866aa67816c"
+    "5581728b8ec09ffc013f25e003ea91fd4115799e2f9a2e1f360000000100000000000000000000000000000000000000"
+    "0000000000000000661098b9b757a8d3bbbe958616bfad7c3cecf46ead6008f50fdb4cf6ee090690dcb2b17b73ab5151"
+    "0ec8cf8a7442100e51a248fc0567"
+)
+
+
+@pytest.mark.parametrize("blob, formats, strict_ok", [
+    (OLD_0_0_2, (0,), False), (OLD_1_0_0, (1,), True)], ids=["0.0.2", "1.0.0"])
+def test_files_written_by_real_old_releases_are_readable(blob, formats, strict_ok):
+    """The two oldest writers, run for real: their headers have reserved words equal to 0 (the
+    2.0.2 refusal of non-zero words does not hurt them) and they stay readable by default.
+    Only the format 0 of the original release is refused by allow_legacy=False."""
+    info = read_format_info(io.BytesIO(blob))
+    assert (info.format_versions, info.suite_versions) == (formats, (0,))
+    assert all(not any(struct.unpack_from("<5I", chunk, 12)) for chunk in split_chunks(blob))
+    assert decrypt(blob, key=OLD_KEY) == OLD_PLAIN
+    if strict_ok:
+        assert decrypt(blob, key=OLD_KEY, allow_legacy=False) == OLD_PLAIN
+    else:
+        with pytest.raises(LegacyFormatError):
+            decrypt(blob, key=OLD_KEY, allow_legacy=False)
+
+
+class _Slow(io.RawIOBase):
+    """A raw object whose write() takes at most ``take`` bytes (a pipe, a socket...)."""
+
+    def __init__(self, take):
+        self.take, self.data = take, bytearray()
+
+    def writable(self):
+        return True
+
+    def write(self, data):
+        taken = min(len(data), self.take)
+        self.data += bytes(data[:taken])
+        return taken
+
+
+@pytest.mark.parametrize("take", [1, 7, 100, 10 ** 6])
+def test_partial_writes_to_a_raw_object_are_completed(take):
+    """cofferfile 2.0.2 writes everything: before, a short write() lost data without an error."""
+    sink = _Slow(take)
+    payload = bytes(range(200)) * 3
+    with TinkFile(fileobj=sink, mode="wb", tink_key=KEY, chunk_size=64) as f:
+        f.write(payload)
+    assert decrypt(bytes(sink.data)) == payload
+
+
+def test_a_write_which_takes_nothing_raises_instead_of_looping():
+    class Zero(io.RawIOBase):
+        def writable(self):
+            return True
+
+        def write(self, data):
+            return 0
+
+    with pytest.raises(OSError, match="no data"):
+        TinkFile(fileobj=Zero(), mode="wb", tink_key=KEY).close()
+
+
+def test_reading_a_source_which_is_not_seekable_and_telling_the_position():
+    class NoSeek(io.RawIOBase):
+        def __init__(self, data):
+            self.source = io.BytesIO(data)
+
+        def readable(self):
+            return True
+
+        def seekable(self):
+            return False
+
+        def readinto(self, buffer):
+            return self.source.readinto(buffer)
+
+    payload = bytes(range(256)) * 20
+    with TinkFile(fileobj=io.BufferedReader(NoSeek(encrypt(payload, 100))), mode="rb", tink_key=KEY) as f:
+        assert f.read(100) == payload[:100]
+        assert f.tell() == 100
+        assert f.read() == payload[100:]
+        assert f.tell() == len(payload)
+        with pytest.raises(io.UnsupportedOperation):
+            f.seek(0)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits and FIFOs")
+def test_atomic_write_is_created_with_the_mode_asked_for_minus_the_umask(tmp_path):
+    """cofferfile 2.0.2 creates the temporary file like a plain file: the umask applies and the
+    mode is never widened afterwards (before: an exact chmod, whatever the umask)."""
+    previous = os.umask(0o077)
+    try:
+        path = tmp_path / "umask.enc"
+        with tinkfile.open(str(path), "wb", tink_key=KEY, atomic=True, permissions=0o644) as f:
+            f.write(b"x")
+        assert mode_of(path) == 0o600
+    finally:
+        os.umask(previous)
+    os.umask(0)
+    try:
+        with tinkfile.open(str(path), "wb", tink_key=KEY, atomic=True, permissions=0o644) as f:
+            f.write(b"x")
+        assert mode_of(path) == 0o644
+    finally:
+        os.umask(previous)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_atomic_write_refuses_a_destination_which_is_not_a_regular_file(tmp_path):
+    fifo = tmp_path / "fifo"
+    os.mkfifo(str(fifo))
+    with pytest.raises(OSError, match="regular file"):
+        tinkfile.open(str(fifo), "wb", tink_key=KEY, atomic=True)
+    with pytest.raises(IsADirectoryError):
+        tinkfile.open(str(tmp_path), "wb", tink_key=KEY, atomic=True)
+    assert stat.S_ISFIFO(os.stat(fifo).st_mode)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["fifo"]
+
+
+@pytest.mark.parametrize("profile", [True, False])
+def test_a_boolean_kdf_profile_is_refused(profile):
+    """True == 1 and False == 0 would silently select profile 1 or 0."""
+    with pytest.raises(TypeError, match="boolean"):
+        TinkCryptor.derive(KAT_PASSWORD, salt=KAT_SALT, profile=profile)
+
+
+def test_zstd_accepts_an_int_level_and_refuses_other_option_types(tmp_path):
+    pytest.importorskip("pyzstd")
+    import tinkfile.zstd
+    path = str(tmp_path / "z.enc")
+    payload = b"z" * 5000
+    with tinkfile.zstd.open(path, "wb", tink_key=KEY, level_or_option=9) as f:
+        f.write(payload)
+    with tinkfile.zstd.open(path, "rb", tink_key=KEY, level_or_option=9) as f:
+        assert f.read() == payload
+    for bad in ("fast", True, 1.5, [1]):
+        with pytest.raises(TypeError, match="level_or_option"):
+            tinkfile.zstd.open(str(tmp_path / "bad.enc"), "wb", tink_key=KEY, level_or_option=bad)

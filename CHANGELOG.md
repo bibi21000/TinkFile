@@ -7,8 +7,41 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Added
 
-## [2.0.0] - 2026/12/13
+- `AUDITS.md`: report v5.0 (dynamic audit: fuzzing of the container, boundary tests, compatibility with the published 1.0.1, packaging and release review) and its follow-ups, the last one being the verification of `cofferfile` 2.0.2.
+- `tests/test_audit_v5_limits.py`: boundary and adversarial tests (exact size limits, exhaustive bit-flip, truncation and chunk-swap sweeps, key derivation known answers, real files written by tinkfile 0.0.2, 1.0.0 and 1.0.1, hostile tar members, `permissions`, atomic writes, partial writes, keysets and key rotation, reads and seeks checked against a reference model).
+
+### Changed
+
+- Requires `cofferfile>=2.0.2,<3`. 2.0.2 brings what the audit v5.0 asked for:
+  - reading with small `read()` sizes (the README example uses `read(8888)`), text mode, `readlines()` and `seek()` take a linear time and a constant memory. 32 MiB with `read(8888)`: 7.8 s and 84 MiB with 2.0.1, now 0.12 s and 0.5 MiB (audit v5-2);
+  - `permissions` must be `None` or an `int` from 0 to `0o777`: any other value (a negative number, set-id or sticky bits, a `bool`, a `str`) raises `ValueError` before anything is opened or created. `permissions=-1` used to create the file with the mode `0o7777` (audit v5-4);
+  - a chunk header whose reserved words are not 0 is refused with `UnsupportedVersionError`: an encrypted file can no longer be modified without an error (20 bytes per chunk could change undetected, audit v5-10). The files written by 0.0.x, 1.0.x and 2.0 all have zeros there;
+  - a `write()` of a raw object (pipe, socket) that takes fewer bytes than given no longer loses data;
+  - with `atomic=True` the temporary file is created with the mode asked for **to which the umask applies** (it was an exact `chmod`), and only a regular file can be replaced (a FIFO or a device is refused);
+  - `derive(profile=True)` and `derive(profile=False)` raise `TypeError`; the zstd layer accepts an `int` level for `level_or_option`.
+- CircleCI: the clean-install check installs the `zstd` extra (the `cli` extra does not exist) and runs a write and read round trip with `tinkfile` and `tinkfile.zstd`; the wheel check lists all the modules; `bandit` runs in the `lint` job; the comments of the pipeline match the Python matrix (3.9 to 3.14) and the real `ruff` settings (the defaults).
+
+### Fixed
+
+- CircleCI `build` job: the `python - \<<'PY'` heredoc was escaped, so bash looked for a file named `PY` and the wheel check could not run.
+- Dead `tink_key is None` test removed from `TinkCryptor.__init__` (`None` is refused just above); a non-`str` key still raises `ValueError`.
+
+### Security
+
+- Files written by 1.0.x (format 1, cipher suite 0, the 1.0.1 on PyPI included) can be altered without the key when they are read with the default `allow_legacy=True`: the header of their chunks is not authenticated, so every chunk can be turned into a legacy one and chunks can be dropped, reordered or cut without any error. Read them with `allow_legacy=False` and rewrite them with 2.x. The files written by 2.0 are not affected, and nothing can be done in the code for the old ones (audit v5-1, an extension of T-4). Documented in `SECURITY.md` and `README.md`.
+- Chunk headers with non-zero reserved words are refused, see Changed (`cofferfile` 2.0.2, audit v5-10).
+
+### Documentation
+
+- `SECURITY.md` and `README.md`: the guarantees on the order, the number and the end of the chunks do not hold at stream boundaries while `allow_legacy=True` (the default); `allow_legacy=False` (with `max_chunk_size`) is advised for untrusted files; how to find and rewrite the files of 1.0.x (audit T-4 and v5-1).
+- `SECURITY.md`: the link to the upgrade notes points to the `UPGRADING.md` of this repository.
+- `UPGRADING.md`: the requirement is `cofferfile>=2.0.2,<3`.
+- Docstrings of `TinkFile`, `tinkfile.zstd.TinkFile` and `open()`: `tink_key` is a Tink JSON keyset (not an AES key), no more gzip wording, `allow_legacy` and `permissions` are documented.
+
+
+## [2.0.0] - 2026/12/18
 
 ### Added
 

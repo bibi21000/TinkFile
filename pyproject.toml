@@ -16,7 +16,7 @@ dependencies = [
   # last compatible release (1.14.x) is used.
   "tink>=1.16; python_version >= '3.10'",
   "tink; python_version < '3.10'",
-  "cofferfile>=2.0.0,<3",
+  "cofferfile>=2.0.2,<3",
 ]
 classifiers = [
   # How mature is this project? Common values are

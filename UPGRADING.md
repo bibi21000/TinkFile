@@ -23,7 +23,7 @@ Three independent things are versioned:
 read by 1.0.x** (`UnsupportedVersionError`), while 2.0 reads every file written
 by 1.0.x. Keys derived from a password are unchanged (same default profile, same
 frozen profiles). Upgrade the programs which read the files first, together with
-`cofferfile` (this package requires `cofferfile>=2.0.0,<3`).
+`cofferfile` (this package requires `cofferfile>=2.0.2,<3`).
 
 * **Suite 1 (header authentication)** — the 32-byte header of every chunk is
   added to the associated data of AES-GCM (`b"envelope_chunk" + header`): a

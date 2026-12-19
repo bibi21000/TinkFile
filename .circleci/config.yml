@@ -1,6 +1,6 @@
 # CircleCI pipeline of TinkFile.
 #
-#   lint ────> test (Python 3.9 ... 3.12, in parallel) ──> build (wheel + sdist)
+#   lint (ruff + bandit) ──> test (Python 3.9 ... 3.14, in parallel) ──> build (wheel + sdist)
 #
 # Secrets used: CODECOV_TOKEN (upload of the coverage and of the test results).
 version: 2.1
@@ -51,12 +51,16 @@ jobs:
     steps:
       - checkout
       - run:
-          name: Install ruff
-          command: pip install --upgrade pip ruff
-      # The settings (excluded files) live in pyproject.toml ([tool.ruff]).
+          name: Install ruff and bandit
+          command: pip install --upgrade pip ruff bandit
+      # ruff runs with its default rules (no [tool.ruff] section in pyproject.toml).
       - run:
           name: ruff check
           command: ruff check --respect-gitignore tinkfile/
+      # The settings (excluded directories) live in pyproject.toml ([tool.bandit]).
+      - run:
+          name: bandit
+          command: bandit -q -c pyproject.toml -r tinkfile/
 
   test:
     parameters:
@@ -99,6 +103,38 @@ jobs:
               --flag py<< parameters.python-version >> \
               --token $CODECOV_TOKEN
 
+  test_min:
+    description: >
+      Run the tests with the lowest versions declared in pyproject.toml (Python,
+      cofferfile, tink...). Nothing to keep in sync: the lower bounds are read
+      from pyproject.toml by .circleci/min_requirements.py. The Python of the executor
+      given by the workflow must be the lowest one of `requires-python` (checked).
+    parameters:
+      python-version:
+        description: Lowest supported Python minor version (same as `requires-python`).
+        type: string
+    executor:
+      name: python
+      version: << parameters.python-version >>
+    steps:
+      - checkout
+      - run:
+          name: Install the lowest supported dependencies
+          command: |
+            pip install --upgrade pip tomli packaging
+            python .circleci/min_requirements.py constraints zstd | tee /tmp/min-constraints.txt
+            pip install -c /tmp/min-constraints.txt -e ".[zstd,test]"
+      - run:
+          name: Check that the lower bounds are really the ones tested
+          command: python .circleci/min_requirements.py check zstd
+      - run:
+          name: pytest (lowest versions)
+          command: |
+            pytest -n auto --ignore=tests/test_benchmark.py --random-order \
+              --junitxml=test-results/pytest-min/junit.xml -o junit_family=legacy
+      - store_test_results:
+          path: test-results
+
   build:
     executor: python
     steps:
@@ -113,21 +149,39 @@ jobs:
           name: Check the distributions
           command: |
             twine check --strict dist/*
-            python - \<<'PY'
+            python - <<'PY'
             import glob, zipfile
             names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
             expected = [
                 "tinkfile/__init__.py",
+                "tinkfile/tar.py",
+                "tinkfile/zstd.py",
             ]
             missing = [name for name in expected if name not in names]
             assert not missing, f"missing from the wheel: {missing}"
             PY
       - run:
-          name: Install the wheel in a clean environment and start the CLI
+          name: Install the wheel in a clean environment and run a round trip
           command: |
             python -m venv /tmp/clean
-            /tmp/clean/bin/pip install "$(ls dist/*.whl)[cli]"
-            /tmp/clean/bin/python -c "import tinkfile"
+            /tmp/clean/bin/pip install "$(ls dist/*.whl)[zstd]"
+            /tmp/clean/bin/python - <<'PY'
+            import os
+            import tempfile
+
+            import tinkfile
+            import tinkfile.tar  # noqa: F401
+            import tinkfile.zstd
+
+            key = tinkfile.TinkCryptor.derive("ci-smoke-test")[1]
+            with tempfile.TemporaryDirectory() as tmp:
+                for module in (tinkfile, tinkfile.zstd):
+                    path = os.path.join(tmp, module.__name__ + ".dat")
+                    with module.open(path, "wb", tink_key=key) as out:
+                        out.write(b"round trip")
+                    with module.open(path, "rb", tink_key=key, allow_legacy=False) as src:
+                        assert src.read() == b"round trip", module.__name__
+            PY
       - store_artifacts:
           path: dist
 
@@ -140,5 +194,8 @@ workflows:
           matrix:
             parameters:
               python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+      - test_min:
+          requires: [lint]
+          python-version: "3.9"
       - build:
           requires: [lint, test]

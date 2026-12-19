@@ -48,11 +48,9 @@ class TinkFile(EncryptFile):
         It defaults to None, in which case filename is opened to provide
         a file object.
 
-        When fileobj is not None, the filename argument is only used to be
-        included in the gzip file header, which may include the original
-        filename of the uncompressed file.  It defaults to the filename of
-        fileobj, if discernible; otherwise, it defaults to the empty string,
-        and in this case the original filename is not included in the header.
+        When fileobj is not None, the filename argument is not opened: it is
+        only used as the name of the file object. It defaults to the name of
+        fileobj, if discernible; otherwise, it defaults to the empty string.
 
         The mode argument can be any of 'r', 'rb', 'a', 'ab', 'w', 'wb', 'x', or
         'xb' depending on whether the file will be read or written.  The default
@@ -60,7 +58,10 @@ class TinkFile(EncryptFile):
         A mode of 'r' is equivalent to one of 'rb', and similarly for 'w' and
         'wb', 'a' and 'ab', and 'x' and 'xb'.
 
-        The tink_key argument is the AES key used to crypt/decrypt data.
+        The tink_key argument is the Tink keyset (JSON, as a ``str``) used to
+        crypt/decrypt data. The keyset chooses the AEAD: a keyset made by
+        :meth:`TinkCryptor.derive` is AES-256-GCM with RAW keys, any other
+        Tink AEAD keyset is accepted too (see SECURITY.md).
 
         Encryption is done by chunks to reduce memory footprint. The default
         chunk_size is 64KB.
@@ -71,11 +72,22 @@ class TinkFile(EncryptFile):
         before appending, mode of the created file, and refusal of symbolic
         links.
 
+        ``allow_legacy`` (reading, default ``True``) accepts the files written before
+        cipher suite 1. Their chunks have no authenticated sequence number or end
+        marker: while it is ``True``, a valid legacy chunk can be replayed or spliced
+        before or after a current stream. Pass ``allow_legacy=False`` for files you do
+        not trust, or once your files were rewritten in the current format: a legacy
+        chunk then raises :class:`cofferfile.LegacyFormatError`.
+
         ``max_chunk_size`` (reading) is the biggest encrypted chunk accepted, 64 MiB by
         default. A reader allocates a chunk *before* it can authenticate it: lower it
         (for example ``max_chunk_size=1024 * 1024``) when you open files you do not
         trust and know the ``chunk_size`` they were written with. A file written with a
         bigger ``chunk_size`` is then refused.
+
+        ``permissions`` is ``None`` or an ``int`` between 0 and 0o777; anything else (a negative
+        number, set-id or sticky bits, a ``str``) raises ``ValueError`` before any file is touched
+        (checked by ``cofferfile`` 2.0.2).
 
         A chunk which fails authentication (wrong key, modified data) raises
         :class:`AuthenticationError`, which is also a ``TinkError``.
@@ -122,8 +134,10 @@ class TinkCryptor(Cryptor):
             raise ValueError(f"Invalid tink_key: {tink_key!r}")
         # Fail now, not at the first chunk : the file is already open (and
         # truncated in write mode) by then. The key itself is never echoed.
-        if not isinstance(tink_key, str) or tink_key is None:
-            raise ValueError(f"Invalid tink_key: expected a JSON keyset (str), not {type(tink_key).__name__}")
+        if not isinstance(tink_key, str):
+            # ValueError, not TypeError: documented and tested since audit T-1.
+            raise ValueError(  # noqa: TRY004
+                f"Invalid tink_key: expected a JSON keyset (str), not {type(tink_key).__name__}")
         self._imp_tink_aead.register()
         self.tink_key = tink_key
         keyset_handle = self._imp_tink.json_proto_keyset_format.parse(
@@ -241,7 +255,9 @@ def open(filename, mode="rb", tink_key=None,
     chunk_size is 64KB.
 
     Files are written with the chunk format ``format_version`` (default: the
-    current one). Older files are read unless ``allow_legacy=False``.
+    current one). Older files are read unless ``allow_legacy=False``; pass it
+    for files you do not trust, because a valid legacy chunk can be replayed or
+    spliced around a current stream while it is ``True`` (see SECURITY.md).
 
     ``atomic``, ``verify_append``, ``permissions`` and ``nofollow`` are
     described in :class:`cofferfile.EncryptFile`.

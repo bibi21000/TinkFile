@@ -5,7 +5,7 @@
 | Version | Supported |
 | ------- | --------- |
 | 2.0.x   | yes: security fixes are released as 2.0.y |
-| < 2.0   | **no**: upgrade. The files written by 1.0.x stay readable (see [UPGRADING.md](https://github.com/bibi21000/CofferFile/blob/main/UPGRADING.md)) |
+| < 2.0   | **no**: upgrade. The files written by 1.0.x stay readable (see [UPGRADING.md](UPGRADING.md)) |
 
 ## Reporting a vulnerability
 
@@ -32,7 +32,10 @@ prefer not to be.
 With the key, the library protects the **confidentiality and the integrity** of
 the data, of the **order and number of the chunks**, of the **end of the stream**
 (a truncated, reordered or spliced stream raises an error) and, since 2.0, of the
-**chunk header** (cipher suite 1). See [FORMAT.md](https://github.com/bibi21000/CofferFile/blob/main/FORMAT.md).
+**chunk header** (cipher suite 1), **provided the file is opened with
+`allow_legacy=False`** (see *Legacy files* below). See
+[FORMAT.md](https://github.com/bibi21000/CofferFile/blob/main/FORMAT.md), which is kept in
+the CofferFile repository.
 
 It does **not** protect:
 
@@ -44,6 +47,20 @@ It does **not** protect:
 * the identity of a file: a whole stream from another file encrypted with the same
   key can be inserted, replayed or swapped. Bind a name or a record id to the data
   yourself when it matters (see *Documented limits* in [FORMAT.md](https://github.com/bibi21000/CofferFile/blob/main/FORMAT.md));
+* **the legacy format and the files written by 1.0.x, while `allow_legacy=True`** (the
+  default): files written before cipher suite 1 have no authenticated sequence number,
+  stream identifier or end marker, so the guarantees on the order, the number and the
+  end of the chunks above do not hold for them.
+  * A valid legacy chunk encrypted with the same key can be replayed or spliced before or
+    after a complete current stream (audit finding T-4 in [AUDITS.md](AUDITS.md)); the
+    attacker needs a valid legacy ciphertext under your key.
+  * The header of the chunks of a file written by **1.0.x** (format 1, cipher suite 0, the
+    1.0.1 on PyPI included) is not authenticated: anybody who can modify such a file can
+    rewrite its chunks as legacy ones **without the key**, then drop, reorder, duplicate or
+    cut chunks without any error (finding v5-1, shown on a file written by the published
+    1.0.1). Read these files with `allow_legacy=False` and rewrite them.
+
+  Files written by 2.0 are not affected;
 * anything against someone who holds the key.
 
 Things to do on your side:
@@ -52,10 +69,19 @@ Things to do on your side:
   only checked at the end. Do not act on what you read (extract, parse, execute,
   delete the source) before the end was reached without error, or call `verify()`
   first.
+* **Legacy files.** `allow_legacy=True` is the default, so that files written by the
+  original release (format 0) stay readable. Files written by 1.0.x (format 1, cipher
+  suite 0) are readable with `allow_legacy=False` too, and that is how to read them: it
+  refuses the downgrade of finding v5-1. To find the files to rewrite, without the key:
+  `cofferfile.read_format_info(file)` has `info.has_legacy` (format 0) or
+  `0 in info.suite_versions` (written by 1.0.x). Rewrite a 1.0.x file by reading it with
+  `allow_legacy=False` and writing it again with 2.x; only a file of the original release
+  has to be read with the default `allow_legacy=True`. Once all your files are rewritten,
+  use `allow_legacy=False` everywhere: a legacy chunk then raises `LegacyFormatError`.
 * **Untrusted files.** A reader allocates a chunk *before* it can authenticate it.
   The default limit is 64 MiB; pass `max_chunk_size` (for example
   `max_chunk_size=1024 * 1024`) when you open files you do not trust and know the
-  `chunk_size` they were written with.
+  `chunk_size` they were written with. Combine it with `allow_legacy=False`.
 * **tar archives.** `extract()` and `extractall()` use the `data` filter of
   `tarfile`, which was bypassable (CVE-2025-4517 and related CVEs) before Python
   3.9.23, 3.10.18, 3.11.13, 3.12.11 and 3.13.4. Run a patched Python when you

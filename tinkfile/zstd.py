@@ -32,11 +32,9 @@ class TinkFile(AbortOnErrorMixin, pyzstd.ZstdFile):
         It defaults to None, in which case filename is opened to provide
         a file object.
 
-        When fileobj is not None, the filename argument is only used to be
-        included in the gzip file header, which may include the original
-        filename of the uncompressed file.  It defaults to the filename of
-        fileobj, if discernible; otherwise, it defaults to the empty string,
-        and in this case the original filename is not included in the header.
+        When fileobj is not None, the filename argument is not opened: it is
+        only used as the name of the file object. It defaults to the name of
+        fileobj, if discernible; otherwise, it defaults to the empty string.
 
         The mode argument can be any of 'r', 'rb', 'a', 'ab', 'w', 'wb', 'x', or
         'xb' depending on whether the file will be read or written.  The default
@@ -44,7 +42,8 @@ class TinkFile(AbortOnErrorMixin, pyzstd.ZstdFile):
         A mode of 'r' is equivalent to one of 'rb', and similarly for 'w' and
         'wb', 'a' and 'ab', and 'x' and 'xb'.
 
-        The tink_key argument is the AES key used to crypt/decrypt data.
+        The tink_key argument is the Tink keyset (JSON, as a ``str``) used to
+        crypt/decrypt data (see :class:`tinkfile.TinkFile`).
 
         Encryption is done by chunks to reduce memory footprint. The default
         chunk_size is 64KB.
