@@ -149,7 +149,7 @@ jobs:
           name: Check the distributions
           command: |
             twine check --strict dist/*
-            python - <<'PY'
+            python - \<<'PY'
             import glob, zipfile
             names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
             expected = [
@@ -165,7 +165,7 @@ jobs:
           command: |
             python -m venv /tmp/clean
             /tmp/clean/bin/pip install "$(ls dist/*.whl)[zstd]"
-            /tmp/clean/bin/python - <<'PY'
+            /tmp/clean/bin/python - \<<'PY'
             import os
             import tempfile
 
