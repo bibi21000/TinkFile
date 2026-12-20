@@ -61,7 +61,7 @@ The two findings that matter most share a theme: guarantees that are real for fi
 | Low | 5 | v5-4 `permissions` not validated (fixed, §10); v5-5 atomic-write race reproduced (refines T-6); v5-6 release workflow not gated, mutable references; v5-7 end-of-life Python versions declared supported; v5-8 no license file in built artifacts |
 | Informational | 5 | v5-9 entry-point lookup per `open()`; v5-10 reserved header words unauthenticated; v5-11 documentation: key template and chunk-size arithmetic; v5-12 no output limits for key holders; v5-13 undocumented modes (`+`, `rw`) silently accepted |
 
-Findings v5-2, v5-4 (partly), v5-5 and v5-9 originate in the shared engine (`cofferfile` 2.0.1) but are reachable and reproduced through TinkFile; they should be mirrored in the engine's report.
+Findings v5-2, v5-4 (partly), v5-5 and v5-9 originate in the shared engine (`cofferfile` 2.0.1) but are reachable and reproduced through TinkFile; they should be mirrored in the engine's report. A fourteenth finding, v5-14 (Low), was added after the audit: §12.
 
 ### 3. Status of earlier findings
 
@@ -298,6 +298,30 @@ The maintainer published cofferfile 2.0.2 with the patch of §10 and other chang
 **No regression found.** Re-run on 2.0.2: the 15,796 mutations (0 hang, 0 unexpected exception type, 0 modified data accepted); 18,000 random reads and seeks against a model (0 mismatch); 21 Tink templates (round trip and header downgrade refused); 17 hostile keysets; 12 hostile tar members (no write outside the destination); the memory of a hostile file (T-5: 64 MiB supplied gives +291 MiB, `max_chunk_size=1 MiB` refuses it with no allocation); concurrent writers; text mode with split characters.
 
 **Tests changed by this step** (`tests/test_audit_v5_limits.py`, 140 tests, all pass; 285 for the whole suite, also in parallel, in random order and under umask 002 and 077): the two tests which pinned v5-10 now state the new guarantee (`test_every_single_bit_flip_is_detected`, `test_non_zero_reserved_header_words_are_refused`); the test of the `open()` override is removed; added: the real files of tinkfile 0.0.2 and 1.0.0, partial and null writes, non-seekable source, atomic umask and non-regular destination, boolean profile, zstd level. Four more deliberate breakages of the engine (reserved check, complete write, `permissions` check, boolean profile) are each caught.
+
+### 12. Follow-up — an unstable test, finding v5-14, and Python 3.9
+
+#### v5-14 — Low — A writer dropped without `close()` is sealed or not depending on the order in which the garbage collector finalizes its objects (engine 2.0.2)
+
+- **Affected code:** `cofferfile.EncryptFile.close()` (`if fileobj is None or self._buffer.closed: return`) and `_WriteBufferStream`. The file, its `io.BufferedWriter` and the raw stream it writes through refer to each other (file → buffer → raw stream → file), so when a file is dropped only the cycle collector finalizes them, in no fixed order.
+- **Found through:** my first version of `test_file_dropped_without_close_is_still_sealed`, which asserted that such a file is sealed. It failed on the maintainer's machine with `pytest --random-order -n auto` (seed 167473) while it passed on mine. Reproduced with the same command, `addopts` included (`--cov`), on Python 3.12.3 (seed 1, one run out of six) and on Python 3.9.25 (seed 1).
+- **Evidence:** 3,000 files written and dropped without `close()` in one process: 0 unsealed without coverage (9,000 over three seeds); **160 and 148 unsealed under `coverage run`** (about 5 %). All of them had been collected (a `weakref` shows no object kept alive): it is a matter of finalization order. The six possible orders of the three finalizers were simulated:
+
+  | Order of the finalizers | `cofferfile` 2.0.2 as published | with the obvious fix (no `_buffer.closed` test in `close()`) |
+  |---|---|---|
+  | file first (2 orders) | sealed, all data, file closed | sealed, all data |
+  | buffer first (2 orders) | unsealed, reported truncated, **file descriptor left open** | sealed, all data |
+  | raw stream first (2 orders) | unsealed, reported truncated, **file descriptor left open** | **sealed with the data missing, no error** (0 of 100 bytes) |
+
+  The message seen by the reader, "Encrypted file ended in the middle of a chunk", is the one of an empty file: nothing had reached the disk.
+- **Impact:** Low. Not closing a writer is a programming error, and the outcome is fail-safe: a reader reports a truncation and never returns wrong data. But the data is silently not written, a file descriptor is left open, and the result depends on the tooling (coverage, tracer, state of the collector), so a program can behave differently under a test run and in production.
+- **The obvious fix is wrong.** Removing `or self._buffer.closed` from `close()` makes two of the six orders **seal a file whose buffered data was lost**, without any error. The early return is today the safety net that turns that case into a detectable truncation. A prototype that only made `_WriteBufferStream.close()` inert handled the first three orders tried and failed the fourth, raw stream then buffer then file (`flush of closed file`: a closed `BufferedWriter` has freed its buffer); the last two were not reached. A sound fix has to make the three orders safe together: raw stream closed only by `EncryptFile.close()`, a guarded flush, and a file marked as aborted when a flush failed, so that it is never sealed with a hole. It was not delivered.
+- **Done:** the test now states what holds in every order (sealed, or reported as truncated, never misread): `test_file_dropped_without_close_is_sealed_or_reported_truncated_never_misread`. `README.md` tells to use a `with` block or `close()`. 12 runs of the test file under the maintainer's configuration (coverage, random order, `xdist`) on Python 3.12.3 (8) and 3.9.25 (4) all pass.
+
+**Python 3.9** (the `test_min` job of the CircleCI workflow). Run for real with CPython 3.9.25, `cofferfile` 2.0.2, `tink` 1.14.1 (the last release for 3.9), `pyzstd` 0.18.0, `importlib-metadata` 6.11.0 and pytest 8.4.2: 285 tests pass, also with coverage, random order and `xdist`. This interpreter is patched against the `tarfile` filter bypasses, so no `UnpatchedTarfileWarning` appears there. Two remarks for that job:
+
+- A resolution to the lowest versions (`uv pip install --resolution lowest-direct`) cannot work today: `tink` and `pyzstd` have no lower bound, and their oldest releases no longer build. To test minimum versions, give them one.
+- Python 3.9 is end of life (v5-7); the job tests a version which no longer receives security fixes.
 
 ---
 

@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - `SECURITY.md` and `README.md`: the guarantees on the order, the number and the end of the chunks do not hold at stream boundaries while `allow_legacy=True` (the default); `allow_legacy=False` (with `max_chunk_size`) is advised for untrusted files; how to find and rewrite the files of 1.0.x (audit T-4 and v5-1).
 - `SECURITY.md`: the link to the upgrade notes points to the `UPGRADING.md` of this repository.
 - `UPGRADING.md`: the requirement is `cofferfile>=2.0.2,<3`.
+- `README.md`: a writer must be closed (`with` or `close()`): the order in which the garbage collector finalizes a file dropped without it is not fixed, so it may be left unsealed (audit v5-14).
 - Docstrings of `TinkFile`, `tinkfile.zstd.TinkFile` and `open()`: `tink_key` is a Tink JSON keyset (not an AES key), no more gzip wording, `allow_legacy` and `permissions` are documented.
 
 

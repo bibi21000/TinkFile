@@ -736,14 +736,34 @@ def test_concurrent_writers_on_one_file_keep_every_record():
     assert len(records) == len(set(records)) == 800
 
 
-def test_file_dropped_without_close_is_still_sealed(tmp_path):
-    path = str(tmp_path / "dropped.enc")
-    f = tinkfile.open(path, "wb", tink_key=KEY)
-    f.write(b"never closed explicitly")
-    del f
-    gc.collect()
-    with tinkfile.open(path, "rb", tink_key=KEY) as f:
-        assert f.read() == b"never closed explicitly"
+@pytest.mark.filterwarnings("ignore::ResourceWarning")
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
+def test_file_dropped_without_close_is_sealed_or_reported_truncated_never_misread(tmp_path):
+    """v5-14: what happens to a writer which is dropped without close() is not deterministic.
+
+    The file, its io.BufferedWriter and its raw stream refer to each other, so the garbage
+    collector finalizes them in no fixed order (about 5 % of the files under a coverage run,
+    which pyproject.toml enables). When the file goes first it is sealed. Otherwise
+    EncryptFile.close() returns at once: nothing is flushed, no end marker is written and the
+    file stays open. A reader then reports the file as truncated. Both are acceptable here;
+    what must never happen is reading something else than what was written. Use a with block
+    or close(), as the README says.
+    """
+    sealed = truncated = 0
+    for index in range(20):
+        path = str(tmp_path / f"dropped{index}.enc")
+        f = tinkfile.open(path, "wb", tink_key=KEY)
+        f.write(b"never closed explicitly")
+        del f
+        gc.collect()
+        try:
+            with tinkfile.open(path, "rb", tink_key=KEY) as f:
+                assert f.read() == b"never closed explicitly"
+        except TruncatedError:
+            truncated += 1
+        else:
+            sealed += 1
+    assert sealed + truncated == 20
 
 
 def test_exception_in_with_block_leaves_a_file_reported_as_truncated(tmp_path):

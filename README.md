@@ -188,6 +188,9 @@ Or to compress and crypt
   old, less protected format: a valid legacy chunk can be replayed or spliced around a current
   stream), lower `max_chunk_size`, and do not act on the data before the end of the file was read
   without error.
+* Writing: use a `with` block or call `close()`. A file dropped without it is closed by the garbage
+  collector, in no fixed order: it may be left without its end-of-stream marker (and with the last
+  data not written), and a reader then reports it as truncated.
 * Files written by 1.0.x (the 1.0.1 on PyPI included): their chunk headers are not authenticated and
   can be altered without the key when read with the default settings. Read them with
   `allow_legacy=False` and rewrite them with 2.x
