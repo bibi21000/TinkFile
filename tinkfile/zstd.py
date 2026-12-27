@@ -95,8 +95,14 @@ class TinkFile(AbortOnErrorMixin, pyzstd.ZstdFile):
 
 
     def close(self):
+        """Close the file. If the compressor can not finish, it is not sealed
+        (nor, with ``atomic=True``, committed)."""
         try:
             super().close()
+        except BaseException:
+            if self.tink_file is not None:
+                self.tink_file.abort()
+            raise
         finally:
             if self.tink_file is not None:
                 self.tink_file.close()

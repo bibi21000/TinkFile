@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - **A bad zstd or tar option no longer empties the existing file**, with or without `atomic=True` (found by the
   `cofferfile` audit v8.0, v8-C-2). The options of a `w` or `x` opening are tried on a scratch buffer before
   the file is opened, and a constructor which fails later calls `abort()` before `close()`.
+- `atomic=True` (zstd and tar): a `close()` which fails or is interrupted no longer replaces the
+  previous file; without `atomic`, the file is no longer sealed (audit v6-1).
+- `cofferfile>=2.1.0` is required: older engines can commit the partial data of a writer dropped
+  without `close()` (v6-2).
+- tar: a `with` block left by an exception closes the file and removes the temporary file (v6-3).
+- tar: mode `a` works. The archive is rewritten and replaced on close; it needs a filename, or an
+  empty seekable file object (v6-4).
+- tar: compressed and stream modes of `TarFile.open()` are refused before the file is touched (v6-5).
+- README: the tar + bz2 example works and never seals a partial archive (v6-6).
 - CI: a test derived its key with the default KDF profile (256 MiB) at import time, in every
   `pytest-xdist` worker at once. It now uses `N=2 ** 14` (16 MiB).
 

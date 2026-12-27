@@ -90,45 +90,51 @@ Look at https://github.com/bibi21000/CofferFile/blob/main/BENCHMARK.md.
         data = ff.read()
 ```
 
+## Tar archives
+
+`tinkfile.tar.open(path, mode, tink_key=key)` reads (`r`), creates (`w`, `x`) or appends to (`a`) a
+zstd compressed and encrypted tar archive. Appending rewrites the whole archive into a temporary file
+which replaces it on close: it needs a filename and free space for a second copy, and, as with
+`atomic=True`, hard links to the old file keep the old data.
+
 ## And chain it to tar and bz2
 
 ```
 class TarBz2TinkFile(tarfile.TarFile):
 
-    def __init__(self, name, mode='r', tink_key=None, chunk_size=tinkfile.CHUNK_SIZE, **kwargs):
-        compresslevel = kwargs.pop('compresslevel', 9)
-        self.tink_file = tinkfile.TinkFile(name, mode,
-            tink_key=tink_key, chunk_size=chunk_size, **kwargs)
+    def __init__(self, name, mode='r', tink_key=None, compresslevel=9, **tink_args):
+        # Check before opening: opening to write truncates the file
+        if mode not in ('r', 'w') or compresslevel not in range(1, 10):
+            raise ValueError("mode must be 'r' or 'w', compresslevel 1 to 9")
+        self.tink_file = tinkfile.TinkFile(name, mode, tink_key=tink_key, **tink_args)
         try:
-            self.bz2_file = bz2.BZ2File(self.tink_file, mode=mode,
-                compresslevel=compresslevel, **kwargs)
-            try:
-                super().__init__(fileobj=self.bz2_file, mode=mode, **kwargs)
-
-            except Exception:
-                self.bz2_file.close()
-                raise
-
-        except Exception:
+            self.bz2_file = bz2.BZ2File(self.tink_file, mode, compresslevel=compresslevel)
+            super().__init__(fileobj=self.bz2_file, mode=mode)
+        except BaseException:
+            self.tink_file.abort()
             self.tink_file.close()
             raise
 
     def close(self):
         try:
             super().close()
+            self.bz2_file.close()
+        except BaseException:
+            self.tink_file.abort()  # never seal an incomplete archive
+            raise
         finally:
-            try:
-                if self.tink_file is not None:
-                    self.bz2_file.close()
-            finally:
-                if self.tink_file is not None:
-                    self.tink_file.close()
+            self.tink_file.close()
 
-    with TarBz2TinkFile('test.zsc', mode='wb', tink_key=key) as ff:
+    def __exit__(self, exc_type, exc_value, traceback):
+        if exc_type is not None:
+            self.tink_file.abort()
+        self.close()
+
+    with TarBz2TinkFile('test.zsc', mode='w', tink_key=key) as ff:
         ff.add(dataf1, 'file1.out')
         ff.add(dataf2, 'file2.out')
 
-    with TarBz2TinkFile('test.zsc', mode='rb', tink_key=key) as ff:
+    with TarBz2TinkFile('test.zsc', mode='r', tink_key=key) as ff:
         fdata1 = ff.extractfile('file1.out')
         fdata2 = ff.extractfile('file2.out')
 ```

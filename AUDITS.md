@@ -8,15 +8,199 @@ compared over time.
 The shared engine (`cofferfile`) has the master report, with the cross-project
 summary of all findings: [CofferFile/AUDITS.md](https://github.com/bibi21000/CofferFile/blob/main/AUDITS.md).
 Findings of the engine are referenced here by their IDs (`F-n` for report v1.0,
-`v2-C-n` for report v2.0). TinkFile's own findings use `T-n` (reports v3.0 and v4.0) and `v5-n` (report v5.0). Sibling reports: [CofferFile (engine)](https://github.com/bibi21000/CofferFile/blob/main/AUDITS.md) · [AesFile](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md) · [FernetFile](https://github.com/bibi21000/FernetFile/blob/main/AUDITS.md) · [NaclFile](https://github.com/bibi21000/NaclFile/blob/main/AUDITS.md).
+`v2-C-n` for report v2.0). TinkFile's own findings use `T-n` (reports v3.0 and v4.0), `v5-n` (report v5.0) and `v6-n` (report v6.0). Sibling reports: [CofferFile (engine)](https://github.com/bibi21000/CofferFile/blob/main/AUDITS.md) · [AesFile](https://github.com/bibi21000/AesFile/blob/main/AUDITS.md) · [FernetFile](https://github.com/bibi21000/FernetFile/blob/main/AUDITS.md) · [NaclFile](https://github.com/bibi21000/NaclFile/blob/main/AUDITS.md).
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v5.0** (below, first) | 2026-12-18 | Claude (Anthropic) | Claude Sonnet 5.5 |
+| **v6.0** (below, first) | 2026-12-27 | Claude (Anthropic) | Claude Sonnet 5.6 |
+| v5.0 | 2026-12-18 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v4.0 | 2026-12-17 | OpenAI | GPT-6 (ChatGPT) |
 | v3.0 | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
 | v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
+
+---
+
+## Report v6.0 — 2026-12-27
+
+| Field | Value |
+|---|---|
+| **Report version** | 6.0 — dynamic security and robustness audit (adversarial probes, fault injection, perverse boundary tests) |
+| **Date** | 2026-12-27 |
+| **Auditor** | Claude (Anthropic) |
+| **Agent / model version** | Claude Sonnet 5.6 |
+| **Reviewed baseline** | `src.zip` supplied by the maintainer (SHA-256 `af78639cc02f37d02cd9cef87af2bad3e2120cdcf6123b52a5c203e72bfde31a`, no git metadata), **plus** the 2.1.0 preparation made earlier in the same session (version, `CHANGELOG.md`, `SECURITY.md`, one test) |
+| **Engine** | `cofferfile` 2.1.0 (PyPI), also checked against 2.0.2, the lowest version allowed |
+| **Runtime** | Linux; Python 3.12.3 (full), 3.9.25 and 3.14.6; tink 1.16.1, pyzstd 0.20.1 |
+| **Independence** | Limited: the same session prepared 2.1.0, and report v5.0 comes from a model of the same family |
+
+### 1. Executive summary
+
+**Verdict: the encrypted container held against every attack tried. The weak point is the layer
+above it (zstd and tar), where error paths do not keep the promises of the engine.** One
+high-severity finding: with `atomic=True`, interrupting `close()` (a real Ctrl-C reproduced it)
+replaces the previous good file with an unreadable one. It should be fixed before 2.1.0 is released.
+
+No confidentiality break and no forgery without the key was found in files written by the current code.
+
+**Update:** v6-1 to v6-6 were fixed the same day, see §8.
+
+| Severity | Count | Findings |
+|---|---:|---|
+| Critical | 0 | |
+| High | 1 | v6-1 |
+| Medium | 1 | v6-2 |
+| Low | 4 | v6-3, v6-4, v6-5, v6-6 |
+| Informational | 4 | v6-7, v6-8, v6-9, v6-10 |
+
+### 2. Findings
+
+#### v6-1 — High — `close()` of the zstd and tar layers commits the file although it failed
+
+- **Code:** `tinkfile/zstd.py` and `tinkfile/tar.py`, `close()`: `try: super().close() finally: self.tink_file.close()`.
+  The inner close seals the stream and, with `atomic=True`, renames it over the destination.
+- **Evidence:** zstd level 19 with one worker, 6 MB, `SIGALRM` raising `KeyboardInterrupt` during `close()`:
+  the destination was replaced by an 86-byte file which raises `EOFError`. Injected `MemoryError` and
+  `KeyboardInterrupt` give the same result. For tar, an interrupted `close()` replaces the previous
+  archive with the new one, without its end blocks, and it reads without error.
+- **Impact:** irreversible loss of the previous version, against the documented guarantee of `atomic=True`.
+  Without `atomic`, an incomplete file is sealed. Not attacker-controlled: it needs an interruption or a
+  resource failure during `close()`. Write errors of the underlying file are **not** affected (the engine tracks them).
+- **Fix:** abort before the inner close: `try: super().close() except BaseException: <abort>; raise finally: <inner close>`.
+  Verified on a scratch copy.
+
+#### v6-2 — Medium — `cofferfile>=2.0.2` allows an engine which commits partial data
+
+- **Evidence:** on 2.0.2, a writer opened with `atomic=True`, written `PARTIAL` and dropped without `close()`
+  replaced the previous file with `PARTIAL`. On 2.1.0 the previous file is kept and a `ResourceWarning` is emitted.
+  `pip install -U tinkfile` does not upgrade a dependency which already satisfies the requirement.
+  2.0.2 also names older Python releases as safe for tar extraction.
+- **Fix:** require `cofferfile>=2.1.0,<3`.
+
+#### v6-3 — Low — A tar `with` block left by an exception does not close the encrypted file
+
+- **Cause:** `tarfile.TarFile.__exit__` does not call `close()` on error, and closes only a file object it opened itself.
+- **Evidence:** one file descriptor stays open; with `atomic=True` a `.coffer-*.tmp` file stays until the object is
+  collected (for ever if the process is killed). A traceback or a caller's reference delays collection.
+- **Fix:** an `__exit__` which closes `tink_file` after an error (already aborted). Verified on a scratch copy.
+
+#### v6-4 — Low — tar mode `a` fails on an existing archive
+
+`tinkfile.tar.open(path, "a")` raises `UnsupportedOperation: File not open for reading`: `tarfile` must read the
+archive to append, and the encrypted file is write-only in that mode. The archive is left unchanged. It also
+fails on a missing file (the first version of this report said otherwise; corrected in §8). **Fix:** refuse the mode with an explicit message and remove it from the documentation,
+or implement it by rewriting the archive (atomically).
+
+#### v6-5 — Low — Inherited compressed openers destroy an existing file
+
+`tinkfile.tar.TarFile.open(path, "w:gz")` (also `w:bz2`, `w:xz`) lets `tarfile` open the path itself: it truncates
+the file, then raises `ValueError`. The previous content is lost and an unencrypted compression header, which can
+include the file name, is left. **Fix:** override `gzopen`, `bz2open`, `xzopen` and `zstopen` to raise before
+anything is opened. Verified on a scratch copy.
+
+#### v6-6 — Low — The tar+bz2 example of `README.md` does not work and destroys the file
+
+It passes `mode='wb'` to `tarfile`, which raises `ValueError` after the encrypted file and the bz2 stream were
+opened: an existing file is replaced by an empty bz2 stream. **Fix:** `mode='w'`, and check the arguments before
+opening. From reading, not executed: `**kwargs` also goes to `BZ2File`, so options such as `atomic=True` cannot work,
+and the example has neither the abort handling of v6-1 nor of v6-3.
+
+#### v6-7 — Informational — A source error caught inside a tar block seals a zero-filled member
+
+If `addfile()` fails while reading its source and the caller catches the error, the header already announces the
+size: the member reads as zeros, and is authenticated. Standard `tarfile` behavior. Let the exception leave the
+`with` block, which aborts the archive.
+
+#### v6-8 — Informational — Compress-then-encrypt leaks content through the size
+
+A guess matching a secret in the same zstd stream gives a shorter file. `SECURITY.md` says the size is visible,
+not that it depends on the content. Do not compress secrets together with data chosen by someone else.
+
+#### v6-9 — Informational — Outdated Python versions in `README.md` and `SECURITY.md`
+
+Both say extraction is safe from 3.9.23 / 3.10.18 / 3.11.13 / 3.12.11 / 3.13.4. CVE-2026-82049 (checked on
+2026-12-27) is fixed in 3.10.22, 3.11.17, 3.12.15, 3.13.16; the engine asks for these and 3.14.9. Python 3.9 has no
+upstream fix.
+
+#### v6-10 — Informational — No lock between writers
+
+Two appenders on one file interleave their chunks. The reader detects it (`IntegrityError`), but the file is lost.
+Applications must serialize writers.
+
+### 3. Earlier findings
+
+| ID | Status | Basis |
+|---|---|---|
+| v5-1 (header downgrade of 1.0.x files) | Open, documented | Code path unchanged; pinned by the v5 tests |
+| v5-3 (PyPI is not the audited code) | **Open** | `pip index versions tinkfile` gives 1.0.1 on 2026-12-27 |
+| v5-5 (atomic mode race) | Fixed in engine 2.1.0 | Source: `lstat`, then `fchmod` on the temporary file descriptor |
+| v5-6 (release workflow) | Not checked | `.github/` not supplied |
+| v5-7 (end-of-life Python) | Open | 3.9 still declared |
+| v5-8 (no license file in artifacts) | Open | Built sdist and wheel: no `LICENSE`; the sdist has no tests |
+| v5-9 (entry-point lookup per `open()`) | Open | Source |
+| v5-12 (no output-size limit) | Open | 256 MiB of zeros make an 8,382-byte file |
+| v5-13 (`rw` and `+` modes) | Fixed | `rw`, `rb+`, `r+b` raise `ValueError` |
+| v5-14 (dropped writer) | Fixed in 2.1.0, open on 2.0.2 | See v6-2 |
+| T-5 (pre-authentication memory) | Open, documented | 64 MiB default cap unchanged |
+
+### 4. What held
+
+- Truncation at **every** offset of tar and zstd files, with two chunk sizes: always refused.
+- One flipped bit in every byte: always refused.
+- A failure at every write call, errors swallowed by the caller: never a readable partial file.
+- A chunk with the same number, size and key from a twin file: refused (stream identifier).
+- 480 random sessions of write, append, abort and drop, compared with a model (engine 2.1.0).
+- `bandit`: nothing reported on `tinkfile/`. `pip-audit`: nothing on the runtime dependencies (only on the `pip`
+  of the audit environment).
+
+### 5. Tests and CI
+
+`tests/test_audit_v6_perverse.py`: 40 tests, about 80 s on one process (the exhaustive sweeps are the slow part).
+`xfail(strict=True)` tests pin v6-1 to v6-6: after a fix they XPASS, which fails the run; remove the marker.
+`known_risk` tests characterize v6-7 and v6-8. Tests needing engine 2.1.0 are skipped on older engines.
+
+Full suite: 341 passed, 12 expected failures (random order, 4 workers); line coverage of `tinkfile/` 100 %.
+Mutation control on a copy of the engine: removing the truncation check, the header authentication, the stream
+identifier check or the abort of the writer's finalizer is detected. Ignoring a failed write is not: the chunk
+sequence numbers still make the result unreadable.
+
+CI: `tests/test_constructor_failure.py` derived a key with the 256 MiB profile at import time, in each of 36
+workers. Fixed. The link with the CircleCI crash is an inference from the truncated log: the pipeline was not run.
+
+### 6. Recommendations, by priority
+
+1. Fix v6-1 and require `cofferfile>=2.1.0` (v6-2) before releasing 2.1.0.
+2. Fix v6-3, v6-5 and the README example (v6-6); decide what tar mode `a` should do (v6-4).
+3. Publish through the tag workflow and yank 1.0.1 (v5-3).
+4. Update the Python versions in the documentation (v6-9); mention v6-8 and v6-10 in `SECURITY.md`.
+
+### 7. Limitations
+
+The engine was reviewed in part (framing, reader, writer, atomic paths), not the whole of its 2,500 lines. Tink's
+primitives were not reviewed. `.github/` and `.circleci/` were not supplied. No Windows, macOS, network file system
+or long fuzzing campaign. This report was produced by an AI model and is not a certification.
+No production code was changed by this audit.
+
+### 8. Follow-up — fixes applied on 2026-12-27, after the audit
+
+Requested by the maintainer. The findings above describe the code as audited.
+
+| ID | Status | Fix |
+|---|---|---|
+| v6-1 | Fixed | zstd and tar `close()` abort the encrypted file when the upper layer fails |
+| v6-2 | Fixed | `cofferfile>=2.1.0,<3` |
+| v6-3 | Fixed | `TarFile.__exit__` closes the (aborted) encrypted file after an error |
+| v6-4 | Fixed | Mode `a` copies the archive into an atomic writer; a wrong key, a truncated archive or data after its end stop it, leaving the file unchanged |
+| v6-5 | Fixed | Compressed openers and stream modes raise `CompressionError` before opening anything |
+| v6-6 | Fixed | `README.md` example rewritten |
+| v6-7 to v6-10 | Open | Informational |
+
+Limits of the v6-4 fix: appending costs a full rewrite and twice the disk space; hard links, owner and ACLs are
+not kept (as with `atomic=True`); a file object must be empty. `tar.add()` of the directory which holds the
+archive also picks up the temporary `.coffer-*.tmp` file (already true of `atomic=True`).
+
+Verification: 368 tests pass, no expected failure left (Python 3.12.3). The `xfail` markers of
+`tests/test_audit_v6_perverse.py` are removed and tests of the append mode and of the README example are added.
 
 ---
 
