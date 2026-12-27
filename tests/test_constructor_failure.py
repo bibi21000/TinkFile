@@ -10,7 +10,7 @@ import pytest
 import tinkfile.tar
 import tinkfile.zstd
 
-KEY = {"tink_key": tinkfile.TinkCryptor.derive("password")[1]}
+KEY = {"tink_key": tinkfile.TinkCryptor.derive("password", N=2 ** 14)[1]}
 
 
 def _zstd(mode, atomic, **bad):

@@ -8,19 +8,18 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 
+## [2.1.0] - 2026/12/27
+
+### Fixed
+
+- **A bad zstd or tar option no longer empties the existing file**, with or without `atomic=True` (found by the
+  `cofferfile` audit v8.0, v8-C-2). The options of a `w` or `x` opening are tried on a scratch buffer before
+  the file is opened, and a constructor which fails later calls `abort()` before `close()`.
+- CI: a test derived its key with the default KDF profile (256 MiB) at import time, in every
+  `pytest-xdist` worker at once. It now uses `N=2 ** 14` (16 MiB).
+
+
 ## [2.0.1] - 2026/12/20
-
-### Fixed
-
-- **A bad zstd or tar option no longer empties the existing file**, with or without `atomic=True` (found by the
-  `cofferfile` audit v8.0, v8-C-2). The options of a `w` or `x` opening are tried on a scratch buffer before
-  the file is opened, and a constructor which fails later calls `abort()` before `close()`.
-
-### Fixed
-
-- **A bad zstd or tar option no longer empties the existing file**, with or without `atomic=True` (found by the
-  `cofferfile` audit v8.0, v8-C-2). The options of a `w` or `x` opening are tried on a scratch buffer before
-  the file is opened, and a constructor which fails later calls `abort()` before `close()`.
 
 ### Added
 

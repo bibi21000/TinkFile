@@ -1,6 +1,6 @@
 [project]
 name = "tinkfile"
-version = "2.0.0"
+version = "2.1.0"
 requires-python = ">= 3.9"
 readme = "README.md"
 description = "A python xxxFile like ( ie GzipFile, BZ2File, ...) for manipulating Tink encrypted files."

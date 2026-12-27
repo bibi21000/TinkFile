@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 2.0.x   | yes: security fixes are released as 2.0.y |
-| < 2.0   | **no**: upgrade. The files written by 1.0.x stay readable (see [UPGRADING.md](UPGRADING.md)) |
+| 2.1.x   | yes: security fixes are released as 2.1.y |
+| < 2.1   | **no**: upgrade. The files written by 1.0.x stay readable (see [UPGRADING.md](UPGRADING.md)) |
 
 ## Reporting a vulnerability
 
