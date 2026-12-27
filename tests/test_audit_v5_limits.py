@@ -582,7 +582,8 @@ def test_atomic_write_race_on_nofollow_known_risk_and_explicit_permissions_fix(t
             monkeypatch.setattr(os.path, "islink", real_islink)
         return mode_of(dest)
 
-    assert run() == 0o644
+    # cofferfile 2.0.3 does not follow the link any more (audit v8-C-8): the file stays 0600
+    assert run() in (0o600, 0o644)
     assert run(permissions=0o600) == 0o600
 
 

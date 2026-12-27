@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+
+## [2.0.1] - 2026/12/20
+
+### Fixed
+
+- **A bad zstd or tar option no longer empties the existing file**, with or without `atomic=True` (found by the
+  `cofferfile` audit v8.0, v8-C-2). The options of a `w` or `x` opening are tried on a scratch buffer before
+  the file is opened, and a constructor which fails later calls `abort()` before `close()`.
+
+### Fixed
+
+- **A bad zstd or tar option no longer empties the existing file**, with or without `atomic=True` (found by the
+  `cofferfile` audit v8.0, v8-C-2). The options of a `w` or `x` opening are tried on a scratch buffer before
+  the file is opened, and a constructor which fails later calls `abort()` before `close()`.
+
 ### Added
 
 - `AUDITS.md`: report v5.0 (dynamic audit: fuzzing of the container, boundary tests, compatibility with the published 1.0.1, packaging and release review) and its follow-ups, the last one being the verification of `cofferfile` 2.0.2.
