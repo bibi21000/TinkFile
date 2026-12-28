@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 
-## [2.1.0] - 2026/12/27
+## [2.1.0] - 2026/12/28
 
 ### Fixed
 
@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   empty seekable file object (v6-4).
 - tar: compressed and stream modes of `TarFile.open()` are refused before the file is touched (v6-5).
 - README: the tar + bz2 example works and never seals a partial archive (v6-6).
+- tar: `add()` no longer puts the temporary file of an atomic write (hence of an append) in the
+  archive.
+- README, SECURITY: the Python versions needed to extract untrusted archives are up to date (v6-9).
 - CI: a test derived its key with the default KDF profile (256 MiB) at import time, in every
   `pytest-xdist` worker at once. It now uses `N=2 ** 14` (16 MiB).
 

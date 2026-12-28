@@ -83,8 +83,10 @@ Things to do on your side:
   `max_chunk_size=1024 * 1024`) when you open files you do not trust and know the
   `chunk_size` they were written with. Combine it with `allow_legacy=False`.
 * **tar archives.** `extract()` and `extractall()` use the `data` filter of
-  `tarfile`, which was bypassable (CVE-2025-4517 and related CVEs) before Python
-  3.9.23, 3.10.18, 3.11.13, 3.12.11 and 3.13.4. Run a patched Python when you
+  `tarfile`, which was bypassable (CVE-2025-4517, CVE-2026-82049, CVE-2026-87910
+  and others) before Python 3.10.22, 3.11.17, 3.12.15, 3.13.16 and 3.14.9.
+  Python 3.9, and 3.10 after 3.10.22, are end of life: they get no further fix.
+  Run a patched Python when you
   extract an archive you do not fully trust. Where the interpreter has no extraction
   filter at all, `UnsafeExtractionError` is raised.
 * **Permissions.** New files are created with mode 0600; `atomic=True` writes a

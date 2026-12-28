@@ -511,3 +511,25 @@ def test_the_readme_tar_bz2_example_never_seals_a_partial_archive(tmp_path, fail
     with cls(path, mode="r", tink_key=KEY) as tar:
         assert tar.getnames() == (["old"] if fail else ["new"])
     assert leftovers(tmp_path) == []
+
+
+def test_add_of_the_directory_holding_the_archive_skips_the_temporary_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "x").write_bytes(b"x")
+    archive(Path("d/arc"))
+    with ttar.open("d/arc", "a", tink_key=KEY) as tar:
+        tar.add("d")
+        assert tar.getnames() == ["d", "d/x"]    # nor the archive itself
+
+
+def test_known_risk_of_two_concurrent_appends_the_last_closed_wins(tmp_path):
+    path = tmp_path / "f"
+    archive(path, old=b"o")
+    one = ttar.open(path, "a", tink_key=KEY)
+    two = ttar.open(path, "a", tink_key=KEY)
+    add(one, "one", b"1")
+    add(two, "two", b"2")
+    one.close()
+    two.close()
+    assert list(members(path)) == ["old", "two"]

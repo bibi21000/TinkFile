@@ -95,7 +95,8 @@ Look at https://github.com/bibi21000/CofferFile/blob/main/BENCHMARK.md.
 `tinkfile.tar.open(path, mode, tink_key=key)` reads (`r`), creates (`w`, `x`) or appends to (`a`) a
 zstd compressed and encrypted tar archive. Appending rewrites the whole archive into a temporary file
 which replaces it on close: it needs a filename and free space for a second copy, and, as with
-`atomic=True`, hard links to the old file keep the old data.
+`atomic=True`, hard links to the old file keep the old data. There is no lock: if two writers append
+at the same time, the one closed last wins and the members added by the other are lost.
 
 ## And chain it to tar and bz2
 
@@ -201,8 +202,9 @@ Or to compress and crypt
   can be altered without the key when read with the default settings. Read them with
   `allow_legacy=False` and rewrite them with 2.x
   ([SECURITY.md](https://github.com/bibi21000/TinkFile/blob/main/SECURITY.md)).
-* Extracting an untrusted tar archive needs a patched Python (3.9.23, 3.10.18, 3.11.13, 3.12.11,
-  3.13.4 or later): the `tarfile` filters could be bypassed before (CVE-2025-4517 and related).
+* Extracting an untrusted tar archive needs a patched Python (3.10.22, 3.11.17, 3.12.15, 3.13.16,
+  3.14.9 or later): the `tarfile` filters could be bypassed before (CVE-2025-4517, CVE-2026-82049,
+  CVE-2026-87910 and others). Python 3.9 has no upstream fix.
 
 Look at documentation : https://bibi21000.github.io/TinkFile/
 

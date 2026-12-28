@@ -193,11 +193,15 @@ Requested by the maintainer. The findings above describe the code as audited.
 | v6-4 | Fixed | Mode `a` copies the archive into an atomic writer; a wrong key, a truncated archive or data after its end stop it, leaving the file unchanged |
 | v6-5 | Fixed | Compressed openers and stream modes raise `CompressionError` before opening anything |
 | v6-6 | Fixed | `README.md` example rewritten |
-| v6-7 to v6-10 | Open | Informational |
+| v6-9 | Fixed | Versions updated in `README.md` and `SECURITY.md` |
+| v6-7, v6-8, v6-10 | Open | Informational |
 
 Limits of the v6-4 fix: appending costs a full rewrite and twice the disk space; hard links, owner and ACLs are
-not kept (as with `atomic=True`); a file object must be empty. `tar.add()` of the directory which holds the
-archive also picks up the temporary `.coffer-*.tmp` file (already true of `atomic=True`).
+not kept (as with `atomic=True`); a file object must be empty. Two concurrent appends lose the members of the one
+closed first, without any error (documented; v6-10 detection does not apply to this mode). `tar.add()` of the
+directory which holds the archive picked up the temporary file: fixed, `TarFile.add()` skips it.
+Further validation: archives made by GNU tar (gnu, posix and ustar formats, sparse file, hard and symbolic
+links, FIFO, long names) keep names, types, modes, owners, times and contents through an append.
 
 Verification: 368 tests pass, no expected failure left (Python 3.12.3). The `xfail` markers of
 `tests/test_audit_v6_perverse.py` are removed and tests of the append mode and of the README example are added.

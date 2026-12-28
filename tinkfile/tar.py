@@ -125,6 +125,15 @@ class TarFile(AbortOnErrorMixin, SafeExtractionMixin, tarfile.TarFile):
             self.tink_file.close()
             raise
 
+    def add(self, name, arcname=None, recursive=True, *, filter=None):
+        """Like :meth:`tarfile.TarFile.add`, never adding the temporary file of an
+        atomic write (the directory being added may hold the archive)."""
+        tmp = getattr(getattr(self.tink_file, 'tink_file', None), '_atomic_tmp', None)
+        if tmp is not None and os.path.basename(name) == os.path.basename(tmp) \
+                and os.path.samefile(name, tmp):
+            return
+        super().add(name, arcname, recursive, filter=filter)
+
     def __exit__(self, exc_type, exc_value, traceback):
         try:
             return super().__exit__(exc_type, exc_value, traceback)
@@ -178,7 +187,8 @@ def open(filename, mode="rb", tink_key=None,
 
     "a" rewrites the archive with its members into a temporary file, which
     replaces it when it is closed (as with ``atomic=True``). It needs a filename
-    and free space for a second copy.
+    and free space for a second copy. There is no lock: of two writers appending
+    at the same time, the one closed last wins and the other's members are lost.
 
     """
     return _open_cls(filename, mode=mode,
