@@ -10,7 +10,6 @@ authors = [
 maintainers = [
   {name = "bibi21000", email = "bibi21000@gmail.com"}
 ]
-packages = ["tinkfile"]
 dependencies = [
   # tink 1.15+ dropped Python 3.9 (requires-python >= 3.10): on 3.9, the
   # last compatible release (1.14.x) is used.
@@ -69,6 +68,20 @@ build-backend = "hatchling.build"
 include = [
   "/tinkfile",
 ]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/tinkfile",
+  "/SECURITY.md",
+  "/UPGRADING.md",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["tinkfile"]
+
+[tool.hatch.build.targets.wheel.extra-metadata]
+"SECURITY.md" = "SECURITY.md"
+"UPGRADING.md" = "UPGRADING.md"
 
 [tool.hatch.metadata]
 allow-direct-references = true
