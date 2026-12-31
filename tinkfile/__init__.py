@@ -32,11 +32,13 @@ class TinkFile(EncryptFile):
     `tinkfile.tar`
     """
 
+    key_args = ('tink_key',)
+
     def __init__(self, filename=None, mode=None, fileobj=None,
             chunk_size=CHUNK_SIZE, write_buffer_size=WRITE_BUFFER_SIZE,
-            tink_key=None, format_version=None, allow_legacy=True,
-            atomic=False, verify_append=True, permissions=None, nofollow=False,
-            max_chunk_size=MAX_CHUNK_SIZE,
+            tink_key=None, format_version=None, allow_legacy=False,
+            atomic=False, verify_append=True, permissions=None, nofollow=None,
+            max_chunk_size=MAX_CHUNK_SIZE, context=None, anchor=None,
         ):
         """Constructor for the TinkFile class.
 
@@ -98,11 +100,8 @@ class TinkFile(EncryptFile):
             format_version=format_version, allow_legacy=allow_legacy,
             atomic=atomic, verify_append=verify_append,
             permissions=permissions, nofollow=nofollow,
-            max_chunk_size=max_chunk_size)
+            max_chunk_size=max_chunk_size, context=context, anchor=anchor)
 
-    def __repr__(self):
-        s = repr(self.myfileobj)
-        return '<TinkFile ' + s[1:-1] + ' ' + hex(id(self)) + '>'
 
 
 class TinkCryptor(Cryptor):
@@ -231,9 +230,9 @@ class TinkCryptor(Cryptor):
 
 def open(filename, mode="rb", tink_key=None,
          encoding=None, errors=None, newline=None,
-         chunk_size=CHUNK_SIZE, format_version=None, allow_legacy=True,
-         atomic=False, verify_append=True, permissions=None, nofollow=False,
-         max_chunk_size=MAX_CHUNK_SIZE):
+         chunk_size=CHUNK_SIZE, format_version=None, allow_legacy=False,
+         atomic=False, verify_append=True, permissions=None, nofollow=None,
+         max_chunk_size=MAX_CHUNK_SIZE, context=None, anchor=None):
     """Open a Tink file in binary or text mode.
 
     The filename argument can be an actual filename (a str or bytes object), or
@@ -273,4 +272,4 @@ def open(filename, mode="rb", tink_key=None,
          format_version=format_version, allow_legacy=allow_legacy,
          atomic=atomic, verify_append=verify_append,
          permissions=permissions, nofollow=nofollow,
-         max_chunk_size=max_chunk_size)
+         max_chunk_size=max_chunk_size, context=context, anchor=anchor)
