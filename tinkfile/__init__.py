@@ -10,6 +10,8 @@ __email__ = 'bibi21000@gmail.com'
 
 __all__ = ["AuthenticationError", "TinkCryptor", "TinkFile", "open"]
 
+import functools
+
 from cofferfile import (  # noqa F401
     APPEND,
     CHUNK_SIZE,
@@ -25,6 +27,13 @@ from cofferfile import (  # noqa F401
 )
 from cofferfile.decorator import reify
 from cofferfile.kdf import KdfProfiles
+
+
+@functools.cache
+def _keyset_error(tink_error):
+    """``ValueError`` like the other ciphers, and still a ``TinkError``."""
+    return type('InvalidKeysetError', (ValueError, tink_error), {})
+
 
 class TinkFile(EncryptFile):
     """
@@ -139,10 +148,16 @@ class TinkCryptor(Cryptor):
                 f"Invalid tink_key: expected a JSON keyset (str), not {type(tink_key).__name__}")
         self._imp_tink_aead.register()
         self.tink_key = tink_key
-        keyset_handle = self._imp_tink.json_proto_keyset_format.parse(
-            self.tink_key, self._imp_tink_secret_key_access.TOKEN
-        )
-        self.cipher = keyset_handle.primitive(self._imp_tink_aead.Aead)
+        try:
+            keyset_handle = self._imp_tink.json_proto_keyset_format.parse(
+                self.tink_key, self._imp_tink_secret_key_access.TOKEN
+            )
+            self.cipher = keyset_handle.primitive(self._imp_tink_aead.Aead)
+        except self._imp_tink.TinkError:
+            # "from None": the message of
+            # Tink may quote the keyset.
+            raise _keyset_error(self._imp_tink.TinkError)(
+                "Invalid tink_key: not a usable AEAD keyset") from None
 
     KDF_PROFILES = KdfProfiles({
         # Frozen profiles: never edit one, add a new one (see UPGRADING.md).
@@ -232,7 +247,8 @@ def open(filename, mode="rb", tink_key=None,
          encoding=None, errors=None, newline=None,
          chunk_size=CHUNK_SIZE, format_version=None, allow_legacy=False,
          atomic=False, verify_append=True, permissions=None, nofollow=None,
-         max_chunk_size=MAX_CHUNK_SIZE, context=None, anchor=None):
+         max_chunk_size=MAX_CHUNK_SIZE, context=None, anchor=None,
+         write_buffer_size=WRITE_BUFFER_SIZE):
     """Open a Tink file in binary or text mode.
 
     The filename argument can be an actual filename (a str or bytes object), or
@@ -272,4 +288,5 @@ def open(filename, mode="rb", tink_key=None,
          format_version=format_version, allow_legacy=allow_legacy,
          atomic=atomic, verify_append=verify_append,
          permissions=permissions, nofollow=nofollow,
-         max_chunk_size=max_chunk_size, context=context, anchor=anchor)
+         max_chunk_size=max_chunk_size, context=context, anchor=anchor,
+         write_buffer_size=write_buffer_size)
