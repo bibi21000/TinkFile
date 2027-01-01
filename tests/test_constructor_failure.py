@@ -57,8 +57,13 @@ def test_a_failure_the_scratch_check_can_not_see(tmp_path, monkeypatch, opener, 
     """The constructor fails on the real file only: abort() before close()."""
     monkeypatch.chdir(tmp_path)
     module = importlib.import_module("tinkfile." + layer)
-    cls, base = ((module.TinkFile, module.pyzstd.ZstdFile) if layer == "zstd"
-        else (module.TarFile, module.tarfile.TarFile))
+    if layer == "zstd":
+        from pyzstd import ZstdFile as base
+        cls = module.TinkFile
+    else:
+        import tarfile
+        base = tarfile.TarFile
+        cls = module.TarFile
     with opener("w", False) as f:
         if opener is _zstd:
             f.write(b"previous")

@@ -74,12 +74,12 @@ class TinkFile(EncryptFile):
         before appending, mode of the created file, and refusal of symbolic
         links.
 
-        ``allow_legacy`` (reading, default ``True``) accepts the files written before
+        ``allow_legacy`` (reading, default ``False``) refuses the files written before
         cipher suite 1. Their chunks have no authenticated sequence number or end
-        marker: while it is ``True``, a valid legacy chunk can be replayed or spliced
-        before or after a current stream. Pass ``allow_legacy=False`` for files you do
-        not trust, or once your files were rewritten in the current format: a legacy
-        chunk then raises :class:`cofferfile.LegacyFormatError`.
+        marker: a valid legacy chunk could be replayed or spliced before or after a
+        current stream. Pass ``allow_legacy=True`` only for files you trust or once
+        you have verified them: a legacy chunk then raises
+        :class:`cofferfile.LegacyFormatError` unless explicitly allowed.
 
         ``max_chunk_size`` (reading) is the biggest encrypted chunk accepted, 64 MiB by
         default. A reader allocates a chunk *before* it can authenticate it: lower it
