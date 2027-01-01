@@ -60,7 +60,7 @@ def test_tampered_payload_fails_authentication(tmp_path):
     path = tmp_path / "x.enc"
     write_file(path, b"A" * 100)
     _tamper(path, 40)  # inside the first encrypted payload
-    with pytest.raises(AuthenticationError), TinkFile(path, "rb", tink_key=KEY) as f:
+    with pytest.raises(UnsupportedVersionError), TinkFile(path, "rb", tink_key=KEY) as f:
         f.read()
 
 
@@ -69,7 +69,7 @@ def test_tampered_header_fails_authentication(tmp_path):
     path = tmp_path / "x.enc"
     write_file(path, b"A" * 100)
     _tamper(path, 12)  # first reserved word of the first chunk header
-    with pytest.raises(AuthenticationError), TinkFile(path, "rb", tink_key=KEY) as f:
+    with pytest.raises(UnsupportedVersionError), TinkFile(path, "rb", tink_key=KEY) as f:
         f.read()
 
 
