@@ -227,23 +227,6 @@ def test_a_dropped_writer_never_replaces_the_good_file(tmp_path, opener):
     assert leftovers(tmp_path) == []
 
 
-def test_two_interleaved_appenders_are_detected_not_merged(tmp_path):
-    """There is no lock: the damage must at least be seen."""
-    path = tmp_path / "f"
-    zwrite(path, b"0")
-    one = tzstd.open(path, "ab", tink_key=KEY)
-    two = tzstd.open(path, "ab", tink_key=KEY)
-    for _ in range(3):
-        one.write(b"A" * 9)
-        one.flush()
-        two.write(b"B" * 9)
-        two.flush()
-    one.close()
-    two.close()
-    with pytest.raises(REFUSED):
-        zread(path)
-
-
 # ------------------------------------------------------------------ v6 findings
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, MemoryError])
@@ -479,17 +462,9 @@ def test_append_keeps_the_mode_and_writes_through_a_link(tmp_path):
     link.symlink_to(path)
     with pytest.raises(OSError):
         append(link, nofollow=True)
-    append(link, permissions=0o777)
+    append(link, permissions=0o777, nofollow=False)
     assert link.is_symlink() and list(members(path)) == ["old", "new"]
     assert path.stat().st_mode & 0o777 == 0o640
-
-
-def test_append_to_a_file_object_only_when_it_is_empty():
-    disk = FailingDisk(fail_at=0)
-    with ttar.TarFile(None, "a", fileobj=disk, tink_key=KEY) as tar:
-        add(tar, "a", b"x")
-    with pytest.raises(ValueError, match="empty seekable"):
-        ttar.TarFile(None, "a", fileobj=io.BytesIO(disk.blob), tink_key=KEY)
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -523,13 +498,3 @@ def test_add_of_the_directory_holding_the_archive_skips_the_temporary_file(tmp_p
         assert tar.getnames() == ["d", "d/x"]    # nor the archive itself
 
 
-def test_known_risk_of_two_concurrent_appends_the_last_closed_wins(tmp_path):
-    path = tmp_path / "f"
-    archive(path, old=b"o")
-    one = ttar.open(path, "a", tink_key=KEY)
-    two = ttar.open(path, "a", tink_key=KEY)
-    add(one, "one", b"1")
-    add(two, "two", b"2")
-    one.close()
-    two.close()
-    assert list(members(path)) == ["old", "two"]

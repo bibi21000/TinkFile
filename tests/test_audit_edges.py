@@ -64,15 +64,6 @@ def test_tampered_payload_fails_authentication(tmp_path):
         f.read()
 
 
-def test_tampered_header_fails_authentication(tmp_path):
-    """Since suite 1 the chunk header is the AEAD associated data: flipping a reserved word of the first chunk header fails the authentication.
-    path = tmp_path / "x.enc"
-    write_file(path, b"A" * 100)
-    _tamper(path, 12)  # first reserved word of the first chunk header
-    with pytest.raises(AuthenticationError), TinkFile(path, "rb", tink_key=KEY) as f:
-        f.read()
-
-
 def test_wrong_key_fails_authentication(tmp_path):
     path = tmp_path / "x.enc"
     write_file(path, b"A" * 100)

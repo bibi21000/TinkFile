@@ -61,7 +61,8 @@ def test_legacy_chunks_are_accepted_at_stream_boundaries_by_compat_mode(
     current = _encrypted(b"authenticated-stream", 1)
     blob = legacy + current if legacy_first else current + legacy
 
-    with TinkFile(fileobj=io.BytesIO(blob), mode="rb", tink_key=KEY) as reader:
+    with TinkFile(fileobj=io.BytesIO(blob), mode="rb", tink_key=KEY,
+            allow_legacy=True) as reader:
         assert reader.read() == expected
 
 

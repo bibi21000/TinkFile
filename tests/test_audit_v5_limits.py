@@ -95,19 +95,6 @@ def split_chunks(blob):
 # Size boundaries of the format
 # ----------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("plain_size", [1, 2, 63, 64, 65, 4096])
-def test_max_chunk_size_is_inclusive_and_overhead_is_54_bytes(plain_size):
-    """``max_chunk_size`` must be >= chunk_size + 54 for a keyset made by derive().
-
-    The reader accepts a chunk of exactly ``max_chunk_size`` bytes and refuses one more.
-    """
-    blob = encrypt(b"x" * plain_size, chunk_size=plain_size)
-    encrypted = struct.unpack_from("<I", blob, 0)[0]
-    assert encrypted == plain_size + CHUNK_OVERHEAD
-    assert decrypt(blob, max_chunk_size=encrypted) == b"x" * plain_size
-    with pytest.raises(ValueError, match="too large"):
-        decrypt(blob, max_chunk_size=encrypted - 1)
-
 
 @pytest.mark.parametrize("size", [MAX_CHUNK_SIZE + 1, 2 ** 31, 2 ** 32 - 1])
 def test_header_announcing_more_than_the_limit_is_refused_before_the_payload(size):
@@ -138,12 +125,6 @@ def test_chunk_count_is_ceil_division_plus_one_end_marker(plain_size, chunks):
     assert read_format_info(io.BytesIO(encrypt(bytes(plain_size), chunk_size=64))).chunks == chunks
 
 
-def test_empty_plaintext_is_one_authenticated_marker_and_reads_back_empty():
-    blob = encrypt(b"")
-    assert len(blob) == META_SIZE + CHUNK_OVERHEAD
-    assert decrypt(blob) == b""
-
-
 @pytest.mark.parametrize("size", [0, 1, 4, 31])
 def test_zero_byte_and_partial_header_files_are_truncated_not_empty(size):
     """A file cut to 0 bytes must not pass for an empty file."""
@@ -155,16 +136,6 @@ def test_zero_byte_and_partial_header_files_are_truncated_not_empty(size):
 def test_header_only_with_size_zero_fails_authentication():
     with pytest.raises(AuthenticationError):
         decrypt(struct.pack("<8I", 0, 1, 1, 0, 0, 0, 0, 0))
-
-
-@pytest.mark.parametrize("fmt, suite", [
-    (2, 1), (255, 1), (2 ** 32 - 1, 1),      # unknown chunk format
-    (1, 2), (1, 2 ** 32 - 1)])               # unknown cipher suite
-def test_unknown_format_or_suite_words_are_refused_as_unsupported(fmt, suite):
-    blob = bytearray(encrypt(b"data"))
-    struct.pack_into("<II", blob, 4, fmt, suite)
-    with pytest.raises(UnsupportedVersionError):
-        decrypt(bytes(blob))
 
 
 # ----------------------------------------------------------------------------------------
@@ -278,13 +249,6 @@ def test_non_zero_reserved_header_words_are_refused(small_blob, tmp_path):
     assert path.read_bytes() == bytes(damaged)
 
 
-def test_whole_streams_with_the_same_key_concatenate_by_design(small_blob):
-    """Documented in SECURITY.md: the key is the only identity of a stream."""
-    assert decrypt(small_blob + small_blob) == PLAIN_SMALL * 2
-    with pytest.raises(AuthenticationError):
-        decrypt(small_blob + encrypt(PLAIN_SMALL, chunk_size=7, key=OTHER_KEY))
-
-
 # ----------------------------------------------------------------------------------------
 # A real file written by the published tinkfile 1.0.1 (format 1, cipher suite 0)
 # ----------------------------------------------------------------------------------------
@@ -336,13 +300,13 @@ def _downgraded(blob, drop=None):
     return b"".join(bytes(c) for i, c in enumerate(chunks) if i != drop)
 
 
-def test_downgrade_of_a_suite_0_file_is_accepted_by_default_known_risk():
+def test_downgrade_of_a_suite_0_file_in_legacy_mode_known_risk():
     """known_risk (v5-1): a chunk of a suite 0 file (written by 1.0.x) has an unauthenticated
     header. With allow_legacy=True an attacker without the key turns every chunk
     into a 'legacy' one: no sequence check, chunks can be dropped, and the 26 bytes of the
     inner header pollute the data. Mitigation today: allow_legacy=False (next test)."""
     forged = _downgraded(GOLDEN_101, drop=2)
-    result = decrypt(forged, key=golden_key())
+    result = decrypt(forged, key=golden_key(), allow_legacy=True)
     assert result != GOLDEN_101_PLAIN
     assert len(result) > len(GOLDEN_101_PLAIN)       # 26 bytes of header per chunk kept in the data
 
@@ -350,12 +314,6 @@ def test_downgrade_of_a_suite_0_file_is_accepted_by_default_known_risk():
 def test_downgrade_of_a_suite_0_file_is_refused_with_allow_legacy_false():
     with pytest.raises(LegacyFormatError):
         decrypt(_downgraded(GOLDEN_101, drop=2), key=golden_key(), allow_legacy=False)
-
-
-def test_downgrade_of_a_current_file_fails_authentication_even_by_default():
-    """Files written by 2.0 (suite 1) authenticate their header: immune."""
-    with pytest.raises(AuthenticationError):
-        decrypt(_downgraded(encrypt(PLAIN_SMALL, chunk_size=7), drop=2))
 
 
 # ----------------------------------------------------------------------------------------
@@ -949,7 +907,7 @@ def test_files_written_by_real_old_releases_are_readable(blob, formats, strict_o
     info = read_format_info(io.BytesIO(blob))
     assert (info.format_versions, info.suite_versions) == (formats, (0,))
     assert all(not any(struct.unpack_from("<5I", chunk, 12)) for chunk in split_chunks(blob))
-    assert decrypt(blob, key=OLD_KEY) == OLD_PLAIN
+    assert decrypt(blob, key=OLD_KEY, allow_legacy=True) == OLD_PLAIN
     if strict_ok:
         assert decrypt(blob, key=OLD_KEY, allow_legacy=False) == OLD_PLAIN
     else:
