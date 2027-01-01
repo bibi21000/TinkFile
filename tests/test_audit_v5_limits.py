@@ -325,7 +325,7 @@ def test_read_format_info_tells_the_files_to_rewrite():
     assert (info.format_versions, info.suite_versions) == ((1,), (0,))
     assert not info.has_legacy
     current = read_format_info(io.BytesIO(encrypt(b"data")))
-    assert (current.format_versions, current.suite_versions) == ((1,), (1,))
+    assert (current.format_versions, current.suite_versions) == ((2,), (1,))
 
 
 def _downgraded(blob, drop=None):
