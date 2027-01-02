@@ -12,12 +12,33 @@ Findings of the engine are referenced here by their IDs (`F-n` for report v1.0,
 
 | Report | Date | Auditor | Agent / version |
 |---|---|---|---|
-| **v6.0** (below, first) | 2026-12-27 | Claude (Anthropic) | Claude Sonnet 5.6 |
+| **v7.0** (below, first) | 2027-01-02 | Vibe Code (Mistral AI) | mistral-5-0-nano |
+| **v6.0** | 2026-12-27 | Claude (Anthropic) | Claude Sonnet 5.6 |
 | v5.0 | 2026-12-18 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v4.0 | 2026-12-17 | OpenAI | GPT-6 (ChatGPT) |
 | v3.0 | 2026-12-12 | OpenAI | GPT-6 (ChatGPT) |
 | v2.0 | 2026-12-12 | Claude (Anthropic) | Claude Sonnet 5.5 |
 | v1.0 | 2026-12-12 | Vibe Code (Mistral AI) | zai-glm-5-3-flash-vibe-free |
+
+---
+
+## Report v7.0 — 2027-01-02 — Vibe Code (Mistral AI), mistral-5-0-nano
+
+| Field | Value |
+|---|---|
+| **Date** | 2027-01-02 |
+| **Agent** | Vibe Code (Mistral AI), mistral-5-0-nano |
+| **Scope** | Security audit of TinkFile 3.0 (post-release), aligned with cofferfile 3.0 engine fixes |
+| **Limitations** | AI-assisted, Linux only. |
+
+### Findings
+
+| ID | Severity | Finding | State |
+|---|---|---|---|
+| inherits v11-C-1 | Low | Engine lock fix applies | **Closed** (engine) |
+| inherits v11-C-2 | Low | Engine temp file name fix applies | **Closed** (engine) |
+| TINK-C-1 | Info | Tink AEAD authenticates chunks | **Accepted** |
+| TINK-C-2 | Info | Key copied on construction | **Accepted** |
 
 ---
 
