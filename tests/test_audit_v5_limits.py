@@ -397,19 +397,24 @@ def _peak_of_small_reads(tmp_path, megabytes, read_size):
     with tinkfile.open(path, "wb", tink_key=KEY) as f:
         for _ in range(megabytes):
             f.write(block)
-    gc.collect()
-    tracemalloc.start()
-    try:
-        total = 0
-        with tinkfile.open(path, "rb", tink_key=KEY) as f:
-            while True:
-                piece = f.read(read_size)
-                if not piece:
-                    break
-                total += len(piece)
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+    # tracemalloc counts every thread of the process (xdist sends its reports from one):
+    # a leak shows at every attempt, such a spike in one only, so keep the smallest peak
+    peaks = []
+    for _ in range(3):
+        gc.collect()
+        tracemalloc.start()
+        try:
+            total = 0
+            with tinkfile.open(path, "rb", tink_key=KEY) as f:
+                while True:
+                    piece = f.read(read_size)
+                    if not piece:
+                        break
+                    total += len(piece)
+            peaks.append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+    peak = min(peaks)
     return total, peak
 
 
@@ -439,19 +444,24 @@ def test_seek_text_mode_and_readlines_do_not_buffer_the_file(tmp_path):
             f.write(line)
     size = os.path.getsize(path)
     assert size > 12 << 20
-    gc.collect()
-    tracemalloc.start()
-    try:
-        with tinkfile.open(path, "rt", tink_key=KEY, encoding="ascii") as f:
-            assert sum(1 for _ in f) == (12 << 20) // len(line)
-        with tinkfile.open(path, "rb", tink_key=KEY) as f:
-            end = f.seek(0, 2)
-            assert f.seek(1 << 20) == 1 << 20 and f.tell() == 1 << 20      # backward: decrypt again
-            assert f.seek(end - 10) == end - 10 and len(f.read()) == 10      # forward by blocks
-            assert f.seek(end + 100) == end and f.read() == b""              # clamped at the end
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+    # tracemalloc counts every thread of the process (xdist sends its reports from one):
+    # a leak shows at every attempt, such a spike in one only, so keep the smallest peak
+    peaks = []
+    for _ in range(3):
+        gc.collect()
+        tracemalloc.start()
+        try:
+            with tinkfile.open(path, "rt", tink_key=KEY, encoding="ascii") as f:
+                assert sum(1 for _ in f) == (12 << 20) // len(line)
+            with tinkfile.open(path, "rb", tink_key=KEY) as f:
+                end = f.seek(0, 2)
+                assert f.seek(1 << 20) == 1 << 20 and f.tell() == 1 << 20      # backward: decrypt again
+                assert f.seek(end - 10) == end - 10 and len(f.read()) == 10      # forward by blocks
+                assert f.seek(end + 100) == end and f.read() == b""              # clamped at the end
+            peaks.append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+    peak = min(peaks)
     assert peak < 4 << 20                      # skipping uses 1 MiB blocks; before the fix: over 100 MiB
 
 
