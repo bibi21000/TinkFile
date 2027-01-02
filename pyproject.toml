@@ -1,6 +1,6 @@
 [project]
 name = "tinkfile"
-version = "3.0.0"
+version = "3.0.1"
 requires-python = ">= 3.11"
 readme = "README.md"
 description = "A python xxxFile like ( ie GzipFile, BZ2File, ...) for manipulating Tink encrypted files."
@@ -15,7 +15,7 @@ dependencies = [
   # last compatible release (1.14.x) is used.
   "tink>=1.16; python_version >= '3.10'",
   "tink; python_version < '3.10'",
-  "cofferfile>=3.0.0,<4",
+  "cofferfile>=3.0.1,<4",
 ]
 classifiers = [
 
